@@ -3714,7 +3714,13 @@ static void wake_paint_step(void) {
 bool display_wake_repainted(void) {
     if (!OWNER_IS(PANEL_DASH)) return !lcd_blit_busy();
     bool no_clock = !splash_cleared || clock_mode == DISPLAY_CLOCK_OFF || pb_owns();
-    bool clock_ok = no_clock || (!wake_clock_due && (int16_t)(clock_gen_painted - wake_clock_target) >= 0);
+    /* A repaint of the band still pending (the readout handing it back: its
+     * end, or Fn+M to Title only or Off; a format change) holds it too: the
+     * generation can match from a paint the readout has since covered, or
+     * from before the sleep (codex, the Music plan's verify, 4). Housekeeping
+     * paints it on its next tick. */
+    bool clock_ok = no_clock || (!wake_clock_due && !clock_force_repaint && !clock_relayout &&
+                                 (int16_t)(clock_gen_painted - wake_clock_target) >= 0);
     return clock_ok && !wake_batt_due && !batt_dirty && display_bus_idle();
 }
 
