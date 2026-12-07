@@ -227,7 +227,11 @@ bool raw81_allowed(const uint8_t *in) {
                 return false;
         }
     }
-    return false;
+    return raw81_is_clock(in);                 /* the radio's clock frame, nothing else on 0x10 */
+}
+
+bool raw81_is_clock(const uint8_t *in) {
+    return in[0] == 0x07 && in[1] == RAW81_CLOCK_CHANNEL && in[2] == RAW81_CLOCK_CMD;
 }
 
 void raw81_receipt(uint8_t out[RAW81_PAYLOAD], uint8_t session, uint16_t seq, uint8_t status,

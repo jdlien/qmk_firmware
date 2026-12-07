@@ -963,6 +963,7 @@ typedef struct {
     bool     full;
     uint8_t  session;
     uint16_t seq;
+    uint32_t rx_ms;   /* timer_read32() at the reservation: a clock frame's anchor (RADIO-CLOCK-PLAN F2) */
     uint8_t  inner[RAW81_INNER];
 } r81_req_t;
 typedef struct {
@@ -978,6 +979,7 @@ static uint16_t r91_window_at, r91_window_ms;
 static bool     r81_in_tx_drain;
 static uint8_t  r81_depth;
 static uint32_t r81_drops, r81_dispatched, r91_sent_tx, r91_acks, r91_short_write;
+static uint32_t r81_clock, r81_clock_rx_ms;   /* radio clock frames dispatched, the last one's anchor */
 /* A response unsent this long after its dispatch is dropped, so none can
  * wait indefinitely behind keyboard traffic: it bounds a transaction's
  * traffic, which the host's 3 s quiet before a new session relies on
@@ -1041,6 +1043,7 @@ static void r81_on_frame(void) {
             r81_req.full    = true;
             r81_req.session = r81.c_session;
             r81_req.seq     = r81.c_seq;
+            r81_req.rx_ms   = timer_read32();
             memcpy(r81_req.inner, r81.inner, RAW81_INNER);
             break;
         case RAW81_V_STALE:     r81_queue_receipt(RAW81_ST_STALE); break;
@@ -1054,6 +1057,34 @@ static void r81_on_frame(void) {
 #    if defined(VIA_ENABLE)
 void via_custom_value_command_kb(uint8_t *data, uint8_t length);   /* hid_protocol.c */
 
+/* The radio's clock frame (plans/RADIO-CLOCK-PLAN.md, F2-F3): type 4 with
+ * the raw81 frame's arrival as its anchor (and its commit: the deferral to
+ * this pass is inside type 4's advance from the anchor), through the same
+ * machine and hooks as Bluetooth's, so every owner rule, the retry, the drops
+ * and the frame trim are type 4's. The reply's result is read off lcc's
+ * counters; a pending frame's outcome reaches them, not the reply. */
+static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms) {
+    lockchan_frame_t f = {.type = LOCKCHAN_TYPE_CLOCK, .len = LOCKCHAN_CLOCK_LEN, .anchor_ms = rx_ms, .commit_ms = rx_ms};
+    memcpy(f.payload, &buf[RAW81_CLOCK_BODY], LOCKCHAN_CLOCK_LEN);
+    const uint16_t applied = lcc.applied, refused = lcc.refused;
+    lockchan_clock_commit(&lcc, &f, timer_read32(), &lcc_hooks);
+    r81_clock++;
+    r81_clock_rx_ms = rx_ms;
+    if (lcc.applied != applied) {
+        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_APPLIED;
+        memcpy(&buf[RAW81_CLOCK_RESULT + 1], &lcc.off, 2);
+        buf[RAW81_CLOCK_RESULT + 3] = lcc.status;
+    } else if (lcc.pending) {
+        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_PENDING;
+    } else if (lcc.refused != refused) {
+        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_REFUSED;
+    } else {
+        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_REJECTED;
+    }
+}
+_Static_assert(RAW81_CLOCK_BODY + LOCKCHAN_CLOCK_LEN <= RAW81_INNER && RAW81_CLOCK_RESULT + 4 <= RAW81_PAYLOAD,
+               "the clock body fits the inner, its result the reply");
+
 /* At most one a pass, never nested (R2-2); the reply never leaves over USB
  * (no raw_hid_send), and a USB request never replies here (R2, note 7). */
 static void r81_dispatch(void) {
@@ -1066,7 +1097,11 @@ static void r81_dispatch(void) {
     uint8_t buf[RAW81_PAYLOAD];
     memset(buf, 0, sizeof(buf));
     memcpy(buf, r81_req.inner, RAW81_INNER);
-    via_custom_value_command_kb(buf, RAW81_PAYLOAD);
+    if (raw81_is_clock(buf)) {
+        r81_clock_apply(buf, r81_req.rx_ms);
+    } else {
+        via_custom_value_command_kb(buf, RAW81_PAYLOAD);
+    }
     raw81_admit(&r81, r81_req.session, r81_req.seq, r81_long_now());
     r81_dispatched++;
     uint8_t p[RAW81_PAYLOAD];
@@ -1131,7 +1166,9 @@ static void r81_send_response(void) {
  * [2] request pending, [3] response frames pending, [4] window open, [5]
  * window switched on, [6] session live (admitted within the idle), [7]
  * session, [8..9] last admitted seq, [10..13] short writes, [14..17]
- * responses expired unsent. */
+ * responses expired unsent. page 3, the radio clock (RADIO-CLOCK-PLAN F4,
+ * A6's latency measurement): [0..3] frames dispatched, [4..7] the last one's
+ * anchor (timer_read32), [8..11] timer_read32 now. */
 void ch582_raw81_fill(uint8_t page, uint8_t *out28) {
     r81_ensure();
     memset(out28, 0, 28);
@@ -1140,6 +1177,9 @@ void ch582_raw81_fill(uint8_t page, uint8_t *out28) {
         memcpy(out28, v, sizeof(v));
     } else if (page == 1) {
         const uint32_t v[7] = {r81.busy, r81.qbytes, r81_drops, r81_dispatched, r91_sent_tx, r91_acks, ack_defer_overrun};
+        memcpy(out28, v, sizeof(v));
+    } else if (page == 3) {
+        const uint32_t v[3] = {r81_clock, r81_clock_rx_ms, timer_read32()};
         memcpy(out28, v, sizeof(v));
     } else {
         out28[0] = (uint8_t)r81.state;
@@ -1161,6 +1201,7 @@ void ch582_raw81_clear_counters(void) {
     r81.ok = r81.stale = r81.forbidden = r81.badenv = r81.badsum = r81.taint = r81.lifetime = 0;
     r81.qbytes = r81.busy = 0;
     r81_drops = r81_dispatched = r91_sent_tx = r91_acks = ack_defer_overrun = r91_short_write = 0;
+    r81_clock = 0;
     r81_resp_expired = 0;
 }
 

@@ -133,6 +133,20 @@ void raw81_admit(raw81_rx_t *rx, uint8_t session, uint16_t seq, uint32_t now_lon
 
 /* The positive allow-list over a 26-byte inner command (exact bytes). */
 bool raw81_allowed(const uint8_t *inner);
+
+/* The radio's clock frame (plans/RADIO-CLOCK-PLAN.md, F1): inner
+ * [0x07, RTC_CHANNEL 0x10, RTC_RADIO_FRAME 0x04] and Bluetooth's type-4 body,
+ * 12 bytes, from RAW81_CLOCK_BODY. ch582f_ajazz.c hands it to the type-4
+ * clock with the frame's arrival as its anchor; raw HID's RTC handler never
+ * sees it. Its reply keeps the inner and adds, from RAW81_CLOCK_RESULT: the
+ * result (RAW81_CLOCK_*), the offset before the set (s16 LE, target minus
+ * board, ms) and the RTC_SET_* status, those two when applied. */
+#define RAW81_CLOCK_CHANNEL 0x10u
+#define RAW81_CLOCK_CMD     0x04u
+#define RAW81_CLOCK_BODY    3u
+#define RAW81_CLOCK_RESULT  26u
+enum { RAW81_CLOCK_APPLIED = 0, RAW81_CLOCK_PENDING = 1, RAW81_CLOCK_REFUSED = 2, RAW81_CLOCK_REJECTED = 3 };
+bool raw81_is_clock(const uint8_t *inner);
 /* Build the receipt payload (32 bytes); reply is the 32-byte reply for
  * status 0, NULL otherwise. */
 void raw81_receipt(uint8_t out[RAW81_PAYLOAD], uint8_t session, uint16_t seq, uint8_t status,

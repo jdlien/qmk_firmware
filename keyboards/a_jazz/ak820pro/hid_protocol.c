@@ -1252,7 +1252,7 @@ static void health_command(uint8_t *data, uint8_t length) {
                     break;
 #endif
                 case 17: {
-                    if (length < 32 || (data[4] > 5 && data[4] != 7 && data[4] != 8) || (data[4] == 4 && (data[5] == 0 || data[5] > 50)) ||
+                    if (length < 32 || (data[4] > 5 && data[4] != 7 && data[4] != 8 && data[4] != 9) || (data[4] == 4 && (data[5] == 0 || data[5] > 50)) ||
                         (data[4] == 5 && data[5] > 2)) {
                         data[0] = RTC_UNHANDLED;
                         break;
@@ -1295,6 +1295,16 @@ static void health_command(uint8_t *data, uint8_t length) {
                         data[4] = 4;
                         memcpy(&data[5], &d, 4);
                         memcpy(&data[9], &hz, 4);
+                        break;
+                    }
+                    if (sub == 9) {
+                        /* The radio clock: ch582_raw81_fill's page 3 from [5]
+                         * (frames, the last anchor, the board's ms now). */
+                        uint8_t page[28];
+                        ch582_raw81_fill(3, page);
+                        memset(&data[4], 0, 28);
+                        data[4] = 9;
+                        memcpy(&data[5], page, 27);
                         break;
                     }
                     if (sub == 3) ch582_raw81_clear_counters();
