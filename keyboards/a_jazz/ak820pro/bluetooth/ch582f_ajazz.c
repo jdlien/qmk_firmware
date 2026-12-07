@@ -952,13 +952,15 @@ static void r81_long_start(void) {
  * buffer, never with more than the drain's cap still allows. Returns 1 with
  * a byte, 0 when the queue is empty. */
 typedef struct {
-    uint8_t b[64];
-    size_t  n, i;
+    uint8_t  b[64];
+    size_t   n, i;
+    uint32_t pre;   /* r81_long_now() just before the last refill: an empty one proves the queue empty at that moment (RADIO-CLOCK-PLAN F2) */
 } rx_buf_t;
 
 static inline size_t rx_take(rx_buf_t *r, uint8_t *c, size_t cap) {
     if (r->i >= r->n) {
-        r->i = 0;
+        r->i   = 0;
+        r->pre = r81_long_now();
         r->n = chnReadTimeout(&CH582_SERIAL_DRIVER, r->b, cap > sizeof(r->b) ? sizeof(r->b) : cap, TIME_IMMEDIATE);
         if (r->n == 0) return 0;
     }
@@ -971,7 +973,7 @@ typedef struct {
     uint8_t  session;
     uint16_t seq;
     uint32_t rx_ms;   /* timer_read32() at the reservation: a clock frame's anchor (RADIO-CLOCK-PLAN F2) */
-    uint32_t gap_ms;  /* from the drain's previous empty queue to the reservation: the most its last byte waited */
+    uint32_t gap;     /* r81_long ticks from the drain's previous empty queue to the reservation: the most its last byte waited */
     uint8_t  inner[RAW81_INNER];
 } r81_req_t;
 typedef struct {
@@ -988,10 +990,12 @@ static bool     r81_in_tx_drain;
 static uint8_t  r81_depth;
 static uint32_t r81_drops, r81_dispatched, r91_sent_tx, r91_acks, r91_short_write;
 static uint32_t r81_clock, r81_clock_rx_ms, r81_clock_late;   /* radio clock frames dispatched, the last one's anchor, refused as late */
-/* When the drain last found the UART queue empty (F2): a frame reserved in a
- * later pass had its last byte arrive after it. */
-static uint32_t r81_empty_ms;
+/* When the drain last found the UART queue empty (F2), in r81_long ticks,
+ * taken just before the read that proved it (codex, the implementation's
+ * review, 3): a frame reserved after it had its last byte arrive after it. */
+static uint32_t r81_empty_long;
 static bool     r81_empty_seen;
+#define RAW81_CLOCK_MAX_GAP_LONG ((uint32_t)CH_CFG_ST_FREQUENCY * RAW81_CLOCK_MAX_GAP_MS / 1000u)
 /* A response unsent this long after its dispatch is dropped, so none can
  * wait indefinitely behind keyboard traffic: it bounds a transaction's
  * traffic, which the host's 3 s quiet before a new session relies on
@@ -1056,7 +1060,7 @@ static void r81_on_frame(void) {
             r81_req.session = r81.c_session;
             r81_req.seq     = r81.c_seq;
             r81_req.rx_ms   = timer_read32();
-            r81_req.gap_ms  = r81_empty_seen ? r81_req.rx_ms - r81_empty_ms : UINT32_MAX;
+            r81_req.gap     = r81_empty_seen ? r81_long_now() - r81_empty_long : UINT32_MAX;
             memcpy(r81_req.inner, r81.inner, RAW81_INNER);
             break;
         case RAW81_V_STALE:     r81_queue_receipt(RAW81_ST_STALE); break;
@@ -1076,13 +1080,13 @@ void via_custom_value_command_kb(uint8_t *data, uint8_t length);   /* hid_protoc
  * machine and hooks as Bluetooth's, so every owner rule, the retry, the drops
  * and the frame trim are type 4's. The reply's result is read off lcc's
  * counters; a pending frame's outcome reaches them, not the reply. */
-static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms, uint32_t gap_ms) {
+static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms, uint32_t gap) {
     uint32_t now = timer_read32();
     r81_clock++;
     r81_clock_rx_ms = rx_ms;
     /* F2: its last byte may have waited in the UART queue (a stall), or the
      * reservation is past the retry's own bound: no anchor to trust. */
-    if (gap_ms > RAW81_CLOCK_MAX_GAP_MS || now - rx_ms > LOCKCHAN_CLOCK_RETRY_MS) {
+    if (gap > RAW81_CLOCK_MAX_GAP_LONG || now - rx_ms > LOCKCHAN_CLOCK_RETRY_MS) {
         r81_clock_late++;
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_LATE;
         return;
@@ -1121,7 +1125,7 @@ static void r81_dispatch(void) {
     memset(buf, 0, sizeof(buf));
     memcpy(buf, r81_req.inner, RAW81_INNER);
     if (raw81_is_clock(buf)) {
-        r81_clock_apply(buf, r81_req.rx_ms, r81_req.gap_ms);
+        r81_clock_apply(buf, r81_req.rx_ms, r81_req.gap);
     } else {
         via_custom_value_command_kb(buf, RAW81_PAYLOAD);
     }
@@ -2107,7 +2111,7 @@ void ch582_task(void) {
         if (RX_TAKE(&c) == 0) {
             if ((b0 | b1 | b2) && (uint16_t)((uint16_t)chVTGetSystemTimeX() - rx_last_tk) >= RX_QUIET_TICKS) b2 = b1 = b0 = 0;
             drained = true;
-            r81_empty_ms   = timer_read32();   /* RADIO-CLOCK-PLAN F2 */
+            r81_empty_long = rxb.pre;   /* RADIO-CLOCK-PLAN F2: the instant before the read that proved it */
             r81_empty_seen = true;
             /* The queue is empty. After RAW81_SILENCE_TICKS with no byte the
              * line was silent that long: a quarantine ends (the window starts
