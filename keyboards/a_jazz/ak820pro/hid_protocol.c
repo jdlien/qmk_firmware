@@ -131,6 +131,20 @@ bool hid_rawhid_clock_within(uint32_t s) {
            rtc_stamp_age_s(rawhid_clock_at, rawhid_clock_credit, rtc_get_seconds(), rtc_seconds_credit()) <= s;
 }
 
+static uint32_t rawhid_clock_read_at;
+static bool     rawhid_clock_read_seen;
+static void     rtc_read_into(uint8_t *data);   /* below, with the GET's layout */
+
+bool hid_rawhid_clock_read_within_ms(uint32_t ms) {
+    return rawhid_clock_read_seen && timer_read32() - rawhid_clock_read_at <= ms;
+}
+
+static void rawhid_clock_read(uint8_t *data) {
+    rawhid_clock_read_at   = timer_read32();
+    rawhid_clock_read_seen = true;
+    rtc_read_into(data);
+}
+
 static void rawhid_clock_set(void) {
     rawhid_clock_at     = rtc_get_seconds();
     rawhid_clock_credit = rtc_seconds_credit();
@@ -1299,7 +1313,7 @@ static void health_command(uint8_t *data, uint8_t length) {
                     }
                     if (sub == 9) {
                         /* The radio clock: ch582_raw81_fill's page 3 from [5]
-                         * (frames, the last anchor, the board's ms now). */
+                         * (frames, the last anchor, the board's ms now, late). */
                         uint8_t page[28];
                         ch582_raw81_fill(3, page);
                         memset(&data[4], 0, 28);
@@ -1497,7 +1511,7 @@ bool via_command_kb(uint8_t *data, uint8_t length) {
 void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
     WDT_SCOPE(WDT_SITE_RAW_HID);
     if (rtc_is_get_time_cmd(data, length)) {
-        rtc_read_into(data);
+        rawhid_clock_read(data);
         return;
     }
     if (rtc_is_set_time_cmd(data, length)) {
@@ -1530,7 +1544,7 @@ void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
 void raw_hid_receive(uint8_t *data, uint8_t length) {
     WDT_SCOPE(WDT_SITE_RAW_HID);
     if (rtc_is_get_time_cmd(data, length)) {
-        rtc_read_into(data);
+        rawhid_clock_read(data);
     } else if (rtc_is_set_time_cmd(data, length)) {
         if (!rtc_apply_bytes(&data[3])) data[0] = RTC_UNHANDLED;
     } else if (rtc_is_set_ms_cmd(data, length)) {

@@ -119,6 +119,9 @@ void hid_rawhid_media_forget(void);
 /* hid_protocol.c: raw HID set the clock (an accepted set) at most `s` seconds
  * ago, slept time included: the lock-LED clock's owner rule. */
 bool hid_rawhid_clock_within(uint32_t s);
+/* hid_protocol.c: raw HID read the clock (RTC_GET_TIME) within `ms` of the
+ * timer: a USB host is measuring (RADIO-CLOCK-PLAN F5). */
+bool hid_rawhid_clock_read_within_ms(uint32_t ms);
 /* hid_protocol.c: the flash channel's chip operation for this pass is spent;
  * housekeeping ends the pass (the 10-31 audit, F-001). */
 void flash_channel_pass_end(void);

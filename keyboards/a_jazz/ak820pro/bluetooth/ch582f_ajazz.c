@@ -535,8 +535,15 @@ _Static_assert(LOCKCHAN_SET_RETRY == RTC_SET_RETRY && LOCKCHAN_SET_REJECT == RTC
                "the clock machine's statuses are rtc.h's");
 static lockchan_clock_state_t lcc = LOCKCHAN_CLOCK_STATE_INIT;
 
+/* A raw-HID clock read this recently means a USB host is measuring the
+ * offset: a wireless correction between its reads and its set would mix
+ * samples from either side into its learner (RADIO-CLOCK-PLAN F5; codex,
+ * revision 1's review, 2). */
+#define LOCKCHAN_CLOCK_READ_GUARD_MS 10000u
+
 static bool lcc_owned_elsewhere(void) {
-    return usb_mode || !is_module_connected || hid_rawhid_clock_within(LOCKCHAN_CLOCK_OWNER_S);
+    return usb_mode || !is_module_connected || hid_rawhid_clock_within(LOCKCHAN_CLOCK_OWNER_S) ||
+           hid_rawhid_clock_read_within_ms(LOCKCHAN_CLOCK_READ_GUARD_MS);
 }
 
 static uint8_t lcc_set(const lockchan_clock_t *at, int16_t *off) {
@@ -964,6 +971,7 @@ typedef struct {
     uint8_t  session;
     uint16_t seq;
     uint32_t rx_ms;   /* timer_read32() at the reservation: a clock frame's anchor (RADIO-CLOCK-PLAN F2) */
+    uint32_t gap_ms;  /* from the drain's previous empty queue to the reservation: the most its last byte waited */
     uint8_t  inner[RAW81_INNER];
 } r81_req_t;
 typedef struct {
@@ -979,7 +987,11 @@ static uint16_t r91_window_at, r91_window_ms;
 static bool     r81_in_tx_drain;
 static uint8_t  r81_depth;
 static uint32_t r81_drops, r81_dispatched, r91_sent_tx, r91_acks, r91_short_write;
-static uint32_t r81_clock, r81_clock_rx_ms;   /* radio clock frames dispatched, the last one's anchor */
+static uint32_t r81_clock, r81_clock_rx_ms, r81_clock_late;   /* radio clock frames dispatched, the last one's anchor, refused as late */
+/* When the drain last found the UART queue empty (F2): a frame reserved in a
+ * later pass had its last byte arrive after it. */
+static uint32_t r81_empty_ms;
+static bool     r81_empty_seen;
 /* A response unsent this long after its dispatch is dropped, so none can
  * wait indefinitely behind keyboard traffic: it bounds a transaction's
  * traffic, which the host's 3 s quiet before a new session relies on
@@ -1044,6 +1056,7 @@ static void r81_on_frame(void) {
             r81_req.session = r81.c_session;
             r81_req.seq     = r81.c_seq;
             r81_req.rx_ms   = timer_read32();
+            r81_req.gap_ms  = r81_empty_seen ? r81_req.rx_ms - r81_empty_ms : UINT32_MAX;
             memcpy(r81_req.inner, r81.inner, RAW81_INNER);
             break;
         case RAW81_V_STALE:     r81_queue_receipt(RAW81_ST_STALE); break;
@@ -1063,23 +1076,33 @@ void via_custom_value_command_kb(uint8_t *data, uint8_t length);   /* hid_protoc
  * machine and hooks as Bluetooth's, so every owner rule, the retry, the drops
  * and the frame trim are type 4's. The reply's result is read off lcc's
  * counters; a pending frame's outcome reaches them, not the reply. */
-static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms) {
-    lockchan_frame_t f = {.type = LOCKCHAN_TYPE_CLOCK, .len = LOCKCHAN_CLOCK_LEN, .anchor_ms = rx_ms, .commit_ms = rx_ms};
-    memcpy(f.payload, &buf[RAW81_CLOCK_BODY], LOCKCHAN_CLOCK_LEN);
-    const uint16_t applied = lcc.applied, refused = lcc.refused;
-    lockchan_clock_commit(&lcc, &f, timer_read32(), &lcc_hooks);
+static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms, uint32_t gap_ms) {
+    uint32_t now = timer_read32();
     r81_clock++;
     r81_clock_rx_ms = rx_ms;
-    if (lcc.applied != applied) {
+    /* F2: its last byte may have waited in the UART queue (a stall), or the
+     * reservation is past the retry's own bound: no anchor to trust. */
+    if (gap_ms > RAW81_CLOCK_MAX_GAP_MS || now - rx_ms > LOCKCHAN_CLOCK_RETRY_MS) {
+        r81_clock_late++;
+        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_LATE;
+        return;
+    }
+    lockchan_frame_t f = {.type = LOCKCHAN_TYPE_CLOCK, .len = LOCKCHAN_CLOCK_LEN, .anchor_ms = rx_ms, .commit_ms = rx_ms};
+    memcpy(f.payload, &buf[RAW81_CLOCK_BODY], LOCKCHAN_CLOCK_LEN);
+    const uint16_t applied = lcc.applied, refused = lcc.refused, rejected = lcc.rejected;
+    lockchan_clock_commit(&lcc, &f, now, &lcc_hooks);
+    /* This commit's own outcome (F3), rejected first: an invalid body leaves
+     * an older pending frame in place (codex, revision 1's review, 6). */
+    if (lcc.rejected != rejected) {
+        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_REJECTED;
+    } else if (lcc.applied != applied) {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_APPLIED;
         memcpy(&buf[RAW81_CLOCK_RESULT + 1], &lcc.off, 2);
         buf[RAW81_CLOCK_RESULT + 3] = lcc.status;
-    } else if (lcc.pending) {
-        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_PENDING;
     } else if (lcc.refused != refused) {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_REFUSED;
     } else {
-        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_REJECTED;
+        buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_PENDING;
     }
 }
 _Static_assert(RAW81_CLOCK_BODY + LOCKCHAN_CLOCK_LEN <= RAW81_INNER && RAW81_CLOCK_RESULT + 4 <= RAW81_PAYLOAD,
@@ -1098,7 +1121,7 @@ static void r81_dispatch(void) {
     memset(buf, 0, sizeof(buf));
     memcpy(buf, r81_req.inner, RAW81_INNER);
     if (raw81_is_clock(buf)) {
-        r81_clock_apply(buf, r81_req.rx_ms);
+        r81_clock_apply(buf, r81_req.rx_ms, r81_req.gap_ms);
     } else {
         via_custom_value_command_kb(buf, RAW81_PAYLOAD);
     }
@@ -1168,7 +1191,7 @@ static void r81_send_response(void) {
  * session, [8..9] last admitted seq, [10..13] short writes, [14..17]
  * responses expired unsent. page 3, the radio clock (RADIO-CLOCK-PLAN F4,
  * A6's latency measurement): [0..3] frames dispatched, [4..7] the last one's
- * anchor (timer_read32), [8..11] timer_read32 now. */
+ * anchor (timer_read32), [8..11] timer_read32 now, [12..15] refused as late. */
 void ch582_raw81_fill(uint8_t page, uint8_t *out28) {
     r81_ensure();
     memset(out28, 0, 28);
@@ -1179,7 +1202,7 @@ void ch582_raw81_fill(uint8_t page, uint8_t *out28) {
         const uint32_t v[7] = {r81.busy, r81.qbytes, r81_drops, r81_dispatched, r91_sent_tx, r91_acks, ack_defer_overrun};
         memcpy(out28, v, sizeof(v));
     } else if (page == 3) {
-        const uint32_t v[3] = {r81_clock, r81_clock_rx_ms, timer_read32()};
+        const uint32_t v[4] = {r81_clock, r81_clock_rx_ms, timer_read32(), r81_clock_late};
         memcpy(out28, v, sizeof(v));
     } else {
         out28[0] = (uint8_t)r81.state;
@@ -1201,7 +1224,7 @@ void ch582_raw81_clear_counters(void) {
     r81.ok = r81.stale = r81.forbidden = r81.badenv = r81.badsum = r81.taint = r81.lifetime = 0;
     r81.qbytes = r81.busy = 0;
     r81_drops = r81_dispatched = r91_sent_tx = r91_acks = ack_defer_overrun = r91_short_write = 0;
-    r81_clock = 0;
+    r81_clock = r81_clock_late = 0;
     r81_resp_expired = 0;
 }
 
@@ -2084,6 +2107,8 @@ void ch582_task(void) {
         if (RX_TAKE(&c) == 0) {
             if ((b0 | b1 | b2) && (uint16_t)((uint16_t)chVTGetSystemTimeX() - rx_last_tk) >= RX_QUIET_TICKS) b2 = b1 = b0 = 0;
             drained = true;
+            r81_empty_ms   = timer_read32();   /* RADIO-CLOCK-PLAN F2 */
+            r81_empty_seen = true;
             /* The queue is empty. After RAW81_SILENCE_TICKS with no byte the
              * line was silent that long: a quarantine ends (the window starts
              * over with it), and an ACK prefix left in the window is expired

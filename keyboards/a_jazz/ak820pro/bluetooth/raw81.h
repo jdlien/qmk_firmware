@@ -145,7 +145,10 @@ bool raw81_allowed(const uint8_t *inner);
 #define RAW81_CLOCK_CMD     0x04u
 #define RAW81_CLOCK_BODY    3u
 #define RAW81_CLOCK_RESULT  26u
-enum { RAW81_CLOCK_APPLIED = 0, RAW81_CLOCK_PENDING = 1, RAW81_CLOCK_REFUSED = 2, RAW81_CLOCK_REJECTED = 3 };
+enum { RAW81_CLOCK_APPLIED = 0, RAW81_CLOCK_PENDING = 1, RAW81_CLOCK_REFUSED = 2, RAW81_CLOCK_REJECTED = 3, RAW81_CLOCK_LATE = 4 };
+/* F2: a clock frame reserved this long after the drain last found the UART
+ * queue empty may have waited in it (a stall): its anchor is untrusted. */
+#define RAW81_CLOCK_MAX_GAP_MS 25u
 bool raw81_is_clock(const uint8_t *inner);
 /* Build the receipt payload (32 bytes); reply is the 32-byte reply for
  * status 0, NULL otherwise. */
