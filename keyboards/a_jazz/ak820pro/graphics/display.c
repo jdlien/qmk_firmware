@@ -3713,14 +3713,17 @@ static void wake_paint_step(void) {
  * and its DONE settles the wake's flags (restore_done). */
 bool display_wake_repainted(void) {
     if (!OWNER_IS(PANEL_DASH)) return !lcd_blit_busy();
-    bool no_clock = !splash_cleared || clock_mode == DISPLAY_CLOCK_OFF || pb_owns();
     /* A repaint of the band still pending (the readout handing it back: its
-     * end, or Fn+M to Title only or Off; a format change) holds it too: the
-     * generation can match from a paint the readout has since covered, or
-     * from before the sleep (codex, the Music plan's verify, 4). Housekeeping
-     * paints it on its next tick. */
-    bool clock_ok = no_clock || (!wake_clock_due && !clock_force_repaint && !clock_relayout &&
-                                 (int16_t)(clock_gen_painted - wake_clock_target) >= 0);
+     * end, or Fn+M to Title only or Off; a format change) holds it, whoever
+     * owns the band and whatever the format: the generation can match from a
+     * paint the readout has since covered, or from before the sleep, and with
+     * the clock Off the band still owes the clear of the readout's digits
+     * (codex, the Music plan's verifies, 4). Housekeeping paints it on its
+     * next tick; before the splash is cleared nothing paints the band. */
+    bool band_owed = clock_force_repaint || clock_relayout;
+    bool no_clock  = clock_mode == DISPLAY_CLOCK_OFF || pb_owns();
+    bool clock_ok  = !splash_cleared ||
+                    (!band_owed && (no_clock || (!wake_clock_due && (int16_t)(clock_gen_painted - wake_clock_target) >= 0)));
     return clock_ok && !wake_batt_due && !batt_dirty && display_bus_idle();
 }
 
