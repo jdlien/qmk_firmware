@@ -1196,8 +1196,7 @@ void display_bootloader_splash(void) {
 }
 
 void draw_clock(void) {
-    clock_gen_painted = rtc_clock_generation();   /* a deep sleep's repaint hold reads it */
-    pb_repaint        = false;                    /* whichever path paints, this paint serves it */
+    pb_repaint = false;   /* whichever path paints, this paint serves it */
     /* The readout's expiry and position as of now, before the band's owner is
      * chosen: a paint after a stretch without housekeeping (Fn+D's exit, an
      * animation's) would otherwise show the old second, or an expired
@@ -1213,6 +1212,11 @@ void draw_clock(void) {
         clock_relayout      = false;   /* every way the readout ends forces a repaint, in the mode then (F-037) */
         return;
     }
+    /* A deep sleep's repaint hold reads it: the clock's own paint only, so a
+     * readout painted during the wake that then hands the band back (its end,
+     * or Fn+M to Title only or Off) leaves the hold waiting for the clock
+     * (codex, the Music plan's review of the code, 4). */
+    clock_gen_painted = rtc_clock_generation();
     bool cleared = clock_force_repaint;
     if (cleared) clock_band_clear();
     clock_force_repaint = false;
@@ -2963,6 +2967,7 @@ static void shadow_invalidate(void) {
     for (uint8_t i = 0; i < GQ_RUNS; i++) shadow[i].valid = shadow[i].dropped = shadow[i].blank = false;
     shadows_trusted = false;
     last_icon_drawn = DISPLAY_ICON_NONE;
+    icon_clobbered  = false;
     ampm.shown      = false;   /* the AM/PM glyph is its own shadow */
 }
 
@@ -3270,6 +3275,7 @@ static void shadow_mark_all_blank(void) {
         shadow[i].blank   = true;
     }
     last_icon_drawn = DISPLAY_ICON_NONE;
+    icon_clobbered  = false;
     ampm.shown      = false;
     shadows_trusted = true;
 }
@@ -3385,30 +3391,36 @@ static void text_slot_steps(void) {
     /* Two lines: 0 then 1. Otherwise line 1 retires first (the comment above). */
     const uint8_t first = ts_layout == TS_TWO ? 0 : 1;
     while (ts_step != TS_IDLE && !ts_heavy_this_pass) {
-        bool     moved  = ts_icon != last_icon_drawn || ts_icon_y != last_icon_y;
+        /* The icon the sequence began with, unless the lines have gone since
+         * (the Music setting's Off, a host's clear, the expiry): then its
+         * steps draw none and clear the one up, and the next sequence, which
+         * text_dirty brings, decides from there (codex, the Music plan's
+         * reviews: a sequence dropped instead left a line or a clipped icon). */
+        const uint8_t icon  = text_shown() ? ts_icon : (uint8_t)DISPLAY_ICON_NONE;
+        bool          moved = icon != last_icon_drawn || ts_icon_y != last_icon_y;
         uint16_t clears = band_clears;
         bool     heavy  = false;
         switch (ts_step) {
             case TS_ICON_CLEAR:
                 if (moved && last_icon_drawn != DISPLAY_ICON_NONE) {
                     band_clear(0, last_icon_y, TEXT_ICON_W, TEXT_ICON_H);
-                    /* The truth from here: nothing is drawn there. A sequence
-                     * dropped before its draw (display_set_music_mode()) leaves
-                     * the next one to draw the icon, not to trust it shown. */
+                    /* The truth from here: nothing is drawn there, so nothing
+                     * of it is damaged either. */
                     last_icon_drawn = DISPLAY_ICON_NONE;
+                    icon_clobbered  = false;
                     heavy           = true;
                 }
                 ts_step = TS_ICON_DRAW;
                 break;
             case TS_ICON_DRAW:
-                if (moved) {
-                    if (ts_icon != DISPLAY_ICON_NONE) {
-                        draw_text_icon(0, ts_icon_y, ts_icon);
-                        heavy = true;
-                    }
-                    last_icon_drawn = ts_icon;
+                /* None to draw: last_icon_drawn stays what is up (an icon the
+                 * clear above passed over, the lines hidden since). */
+                if (moved && icon != DISPLAY_ICON_NONE) {
+                    draw_text_icon(0, ts_icon_y, icon);
+                    last_icon_drawn = icon;
                     last_icon_y     = ts_icon_y;
                     icon_clobbered  = false;   /* just painted it; only LATER clears matter */
+                    heavy           = true;
                 }
                 ts_step = TS_LINE_A;
                 break;
@@ -3423,10 +3435,13 @@ static void text_slot_steps(void) {
                 ts_step = TS_ICON_FIX;
                 break;
             case TS_ICON_FIX:
-                /* Repaint the icon if a text clear reached into it. */
-                if (icon_clobbered && ts_icon != DISPLAY_ICON_NONE && last_icon_drawn == ts_icon) {
-                    draw_text_icon(0, ts_icon_y, ts_icon);
-                    heavy = true;
+                /* Repaint the icon if a text clear reached into it. The damage
+                 * is kept until then: a sequence that ends with the lines
+                 * hidden leaves it for the next to repair (codex). */
+                if (icon_clobbered && icon != DISPLAY_ICON_NONE && last_icon_drawn == icon) {
+                    draw_text_icon(0, ts_icon_y, icon);
+                    icon_clobbered = false;
+                    heavy          = true;
                 }
                 ts_step = TS_IDLE;
                 break;
@@ -3458,8 +3473,10 @@ static void draw_text_slot(bool force) {
      * main-loop rate, so the deferral is at most one 100 ms tick. */
     if (!force && gq_pending()) return;
     text_dirty = false;
-    icon_clobbered = false;
-    ts_step        = TS_IDLE;   /* forced: whatever was staged is repainted whole below */
+    /* icon_clobbered is kept: damage done since the icon was last painted is
+     * repaired by this sequence's fix (or the forced path's, below), not
+     * forgotten (codex, the Music plan's review of the code, 3). */
+    ts_step    = TS_IDLE;   /* forced: whatever was staged is repainted whole below */
 
     if (force) {
         /* A forced repaint follows a full-screen clear (the Fn+D restore's
@@ -3538,8 +3555,10 @@ static void draw_text_slot(bool force) {
     /* Repaint the icon if a text clear reached into it. Costs one blit, and
      * only on a transition that is already repainting -- in the steady state
      * nothing clears the gutter and this never fires. */
-    if (icon_clobbered && want_icon != DISPLAY_ICON_NONE)
+    if (icon_clobbered && want_icon != DISPLAY_ICON_NONE) {
         draw_text_icon(0, icon_y, want_icon);
+        icon_clobbered = false;
+    }
 }
 
 /* The Music setting, from the menu, Fn+M and a profile's load (the raw
@@ -3547,12 +3566,10 @@ static void draw_text_slot(bool force) {
  * change moves, through the paths a song's own changes take: the band's
  * owner (the whole-band clear), Elapsed <-> Remaining (the readout's diff
  * path), the song's lines into or out of Off (the staged text slot). A staged
- * sequence under way is dropped at that last change: its icon steps hold the
- * icon chosen when it began, and would paint the play icon after Off (codex,
- * the plan's review, 7). Dropping it between steps is what the forced path
- * does; nothing is half-sent between steps, and last_icon_drawn only ever
- * says what was painted, so the next sequence clears or draws from the truth.
- * The lines' steps read text_shown() themselves. */
+ * sequence under way runs on: its steps read text_shown() as they go, so it
+ * paints no icon after Off (codex, the plan's review, 7), and text_dirty
+ * brings the next. Dropping it instead could leave an old line's remains or
+ * a clipped icon (codex, the code's review, 2 and 3). */
 void display_set_music_mode(uint8_t music) {
     if (music >= PLAYBACK_MUSIC_MODES) music = PLAYBACK_MUSIC_ELAPSED;
     if (music == music_mode) return;
@@ -3560,10 +3577,7 @@ void display_set_music_mode(uint8_t music) {
     music_mode = music;
     if (pb_owns() != owned) clock_force_repaint = true;
     else if (pb_owns()) pb_repaint = true;
-    if (text_shown() != shown) {
-        ts_step    = TS_IDLE;
-        text_dirty = true;
-    }
+    if (text_shown() != shown) text_dirty = true;
 }
 
 uint8_t display_get_music_mode(void) {
