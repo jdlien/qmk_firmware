@@ -469,6 +469,7 @@ static void conn_status_update(void);   // the band's wireless status, before th
  * confidently-wrong readout the text slot's expiry exists to prevent.  */
 #define PLAYBACK_TIMEOUT_MS  20000u
 #define PLAYBACK_MAX         24
+_Static_assert(PLAYBACK_TEXT_MAX <= PLAYBACK_MAX, "playback_format()'s longest fits the band's buffer");
 
 /* The host's anchor and a media key's guess (graphics/playback.c), and what
  * the band last showed. */
@@ -483,15 +484,30 @@ static bool       pb_titled = false;
  * path, not at the band's next second, which left the old track's time
  * under a new title for up to ~1 s (codex, the clock-flash review, P3 1). */
 static bool       pb_repaint = false;
+/* The Music setting (plans/MUSIC-DISPLAY-PLAN.md; PLAYBACK_MUSIC_*): whether
+ * the readout takes the clock's band (Elapsed, Remaining) and what it says
+ * there, and whether the song's lines show (all but Off). Loaded at init;
+ * display_set_music_mode() repaints what a change moves. The anchor and the
+ * text are kept in every value, so a change shows the song at once. */
+static uint8_t    music_mode = PLAYBACK_MUSIC_ELAPSED;
+/* The band is the readout's: what draw_clock() and the wake's check decide
+ * by. A start, stop or expiry under Title only or Off moves no owner, so it
+ * clears nothing (the owner change's whole-band clear). */
+static bool pb_owns(void) {
+    return playback_owns_band(pb.active, music_mode);
+}
+static bool text_shown(void);   /* the text slot's, with its state below */
 
 /* Raw HID pushes a position every poll, so 20 s of silence means the host is
  * gone. The lock-LED channel refreshes every 60 s and loses frames to the
  * radio, so its readout lives longer; whichever set it last decides. A host
  * word ends any media key's optimistic freeze. */
 static void set_playback(uint8_t state, uint16_t pos, uint16_t dur, uint32_t timeout_ms, bool titled) {
-    uint32_t now = timer_read32();
-    if (playback_set(&pb, state, pos, dur, timeout_ms, now)) clock_force_repaint = true;   // band changes owner: repaint it whole
-    else if (pb.active) pb_repaint = true;
+    uint32_t now   = timer_read32();
+    bool     owned = pb_owns();
+    (void)playback_set(&pb, state, pos, dur, timeout_ms, now);
+    if (pb_owns() != owned) clock_force_repaint = true;   // band changes owner: repaint it whole
+    else if (pb_owns()) pb_repaint = true;
     pb_pos    = playback_shown(&pb, now);
     pb_titled = titled && pb.active;
 }
@@ -506,7 +522,8 @@ void display_set_playback_for(uint8_t state, uint16_t pos, uint16_t dur, uint32_
 
 /* The title went, cleared or expired: a readout set with it goes too. */
 static void playback_title_gone(void) {
-    if (pb_titled && playback_off(&pb)) clock_force_repaint = true;
+    bool owned = pb_owns();
+    if (pb_titled && playback_off(&pb) && owned) clock_force_repaint = true;
     pb_titled = false;
 }
 
@@ -541,19 +558,15 @@ void display_playback_key(void) {
  * duration looks broken) and saturates rather than wraps (with dur == 0, a
  * live stream, it would otherwise roll 65535 -> 0 after 18h12m). */
 void display_playback_tick(void) {
-    uint32_t now = timer_read32();
+    uint32_t now   = timer_read32();
+    bool     owned = pb_owns();
     if (playback_service(&pb, now)) {
-        clock_force_repaint = true;
+        if (owned) clock_force_repaint = true;
         return;
     }
     if (pb.active) pb_pos = playback_shown(&pb, now);
 }
 
-static uint8_t fmt_hms(char *out, uint16_t sec) {
-    uint16_t h = sec / 3600, m = (sec / 60) % 60, s = sec % 60;
-    return (uint8_t)(h ? snprintf(out, 9, "%u:%02u:%02u", h, m, s)
-                       : snprintf(out, 9, "%u:%02u", m, s));
-}
 
 /* Forward decls: the clock band shares the glyph queue defined further down. */
 static void queue_line(uint8_t slot, uint16_t font, uint16_t x, uint16_t y,
@@ -684,12 +697,7 @@ void display_set_clock_mode(uint8_t mode) {
 
 static void draw_playback(void) {
     char buf[PLAYBACK_MAX + 1];
-    uint8_t n = fmt_hms(buf, pb_pos);
-    if (pb.dur) {
-        buf[n++] = '/';
-        n = (uint8_t)(n + fmt_hms(buf + n, pb.dur));
-    }
-    buf[n] = '\0';
+    uint8_t n = playback_format(buf, pb_pos, pb.dur, music_mode == PLAYBACK_MUSIC_REMAINING);   /* the Music setting's two readouts */
 
     /* Same adaptive rule as the text slot: the big face unless the string is
      * too wide for the panel, which only happens once a duration reaches an
@@ -1195,7 +1203,7 @@ void draw_clock(void) {
      * animation's) would otherwise show the old second, or an expired
      * readout, first (codex, the play-times verify, P3 4). */
     display_playback_tick();
-    if (pb.active) {
+    if (pb_owns()) {
         /* Leaving playback needs the band cleared of the wider/other-sized
          * glyphs before the clock is laid back down; entering needs the
          * clock's cells gone. Both are handled by clock_force_repaint, which
@@ -1453,6 +1461,7 @@ bool display_init_kb(void) {
      * to relayout. */
     uint8_t cm;
     if (kb_eeconfig_get_clock_mode(&cm)) clock_mode = cm;
+    music_mode = kb_eeconfig_get_music_mode();   /* Elapsed when unset; raw, as the clock's */
 
     bool res = display_init_user();
     if (res)
@@ -2236,6 +2245,16 @@ static bool     text_dirty   = false;
 static bool     icon_guessed  = false;
 static uint8_t  icon_host     = DISPLAY_ICON_NONE;
 static uint32_t icon_guess_ms = 0;
+
+/* What the slot draws: the host's text, unless the Music setting is Off
+ * (plans/MUSIC-DISPLAY-PLAN.md). Off keeps the text (text_present: the
+ * expiry, the readout's lease, the icon's updates, the getters run on it),
+ * so a change back shows the song at once; only the drawing asks this. An
+ * Off slot paints as an empty one, BAND_NONE, so it notes no message and
+ * Lights out stays dark for a new song. */
+static bool text_shown(void) {
+    return text_present && music_mode != PLAYBACK_MUSIC_OFF;
+}
 
 /* A message appeared in the band: the power ladder's Minimal mode, which keeps
  * the backlight off on battery, lights it for a moment after one, or the
@@ -3343,7 +3362,7 @@ static void text_line_step(uint8_t line) {
      * expired, the overlay released): then the line retires, and text_dirty
      * brings the next sequence. */
     ts_layout_t lay = ts_layout;
-    if ((lay == TS_STATUS && !conn_status_str) || ((lay == TS_TWO || lay == TS_ONE) && !text_present)) lay = TS_NONE;
+    if ((lay == TS_STATUS && !conn_status_str) || ((lay == TS_TWO || lay == TS_ONE) && !text_shown())) lay = TS_NONE;
     if (line == 0) band_mark_painted(lay == TS_STATUS ? conn_status_kind : lay == TS_NONE ? BAND_NONE : BAND_TEXT);
     if (lay == TS_STATUS) {
         if (line == 0) queue_line(0, FONT_STATUS, CONN_STATUS_X, TEXT_Y + TEXT_BIG_DY, conn_status_str);
@@ -3373,7 +3392,11 @@ static void text_slot_steps(void) {
             case TS_ICON_CLEAR:
                 if (moved && last_icon_drawn != DISPLAY_ICON_NONE) {
                     band_clear(0, last_icon_y, TEXT_ICON_W, TEXT_ICON_H);
-                    heavy = true;
+                    /* The truth from here: nothing is drawn there. A sequence
+                     * dropped before its draw (display_set_music_mode()) leaves
+                     * the next one to draw the icon, not to trust it shown. */
+                    last_icon_drawn = DISPLAY_ICON_NONE;
+                    heavy           = true;
                 }
                 ts_step = TS_ICON_DRAW;
                 break;
@@ -3455,7 +3478,7 @@ static void draw_text_slot(bool force) {
     /* --- icon: only when it actually changes ------------------------------ */
     uint8_t  want_icon = DISPLAY_ICON_NONE;
     uint16_t icon_y    = 0;
-    if (!conn_status_str && text_present && text_icon != DISPLAY_ICON_NONE) {
+    if (!conn_status_str && text_shown() && text_icon != DISPLAY_ICON_NONE) {
         want_icon = text_icon;
         /* Centre on the CAP band, not the cell -- see the measured figures at
          * the top of this file. The icon centre is y+5.5; the 13px cap band
@@ -3476,8 +3499,8 @@ static void draw_text_slot(bool force) {
         ts_icon   = want_icon;
         ts_icon_y = icon_y;
         ts_layout = conn_status_str                ? TS_STATUS
-                  : text_present && text_buf[1][0] ? TS_TWO
-                  : text_present && text_buf[0][0] ? TS_ONE
+                  : text_shown() && text_buf[1][0] ? TS_TWO
+                  : text_shown() && text_buf[0][0] ? TS_ONE
                                                    : TS_NONE;
         ts_step   = TS_ICON_CLEAR;
         text_slot_steps();
@@ -3496,14 +3519,14 @@ static void draw_text_slot(bool force) {
     }
 
     /* --- text ------------------------------------------------------------- */
-    band_mark_painted(conn_status_str ? conn_status_kind : text_present ? BAND_TEXT : BAND_NONE);
+    band_mark_painted(conn_status_str ? conn_status_kind : text_shown() ? BAND_TEXT : BAND_NONE);
     if (conn_status_str) {
         queue_line(0, FONT_STATUS, CONN_STATUS_X, TEXT_Y + TEXT_BIG_DY, conn_status_str);
         retire_line(1);
-    } else if (text_present && text_buf[1][0]) {
+    } else if (text_shown() && text_buf[1][0]) {
         queue_text_line(0, TEXT_X,  TEXT_Y);
         queue_text_line(1, TEXT_X2, TEXT_Y + TEXT_LINE_H);
-    } else if (text_present && text_buf[0][0]) {
+    } else if (text_shown() && text_buf[0][0]) {
         if (strlen(text_buf[0]) <= TEXT_BIG_MAX) queue_line(0, FONT_STATUS, TEXT_X, TEXT_Y + TEXT_BIG_DY, text_buf[0]);
         else queue_text_line(0, TEXT_X, TEXT_Y + TEXT_FONT_DY);
         retire_line(1);
@@ -3518,6 +3541,39 @@ static void draw_text_slot(bool force) {
     if (icon_clobbered && want_icon != DISPLAY_ICON_NONE)
         draw_text_icon(0, icon_y, want_icon);
 }
+
+/* The Music setting, from the menu, Fn+M and a profile's load (the raw
+ * setter: the callers persist it, as the clock's). It repaints what the
+ * change moves, through the paths a song's own changes take: the band's
+ * owner (the whole-band clear), Elapsed <-> Remaining (the readout's diff
+ * path), the song's lines into or out of Off (the staged text slot). A staged
+ * sequence under way is dropped at that last change: its icon steps hold the
+ * icon chosen when it began, and would paint the play icon after Off (codex,
+ * the plan's review, 7). Dropping it between steps is what the forced path
+ * does; nothing is half-sent between steps, and last_icon_drawn only ever
+ * says what was painted, so the next sequence clears or draws from the truth.
+ * The lines' steps read text_shown() themselves. */
+void display_set_music_mode(uint8_t music) {
+    if (music >= PLAYBACK_MUSIC_MODES) music = PLAYBACK_MUSIC_ELAPSED;
+    if (music == music_mode) return;
+    bool owned = pb_owns(), shown = text_shown();
+    music_mode = music;
+    if (pb_owns() != owned) clock_force_repaint = true;
+    else if (pb_owns()) pb_repaint = true;
+    if (text_shown() != shown) {
+        ts_step    = TS_IDLE;
+        text_dirty = true;
+    }
+}
+
+uint8_t display_get_music_mode(void) {
+    return music_mode;
+}
+
+uint8_t display_music_mode_next(uint8_t music) {
+    return (uint8_t)((music + 1u) % PLAYBACK_MUSIC_MODES);   /* the page's order: Elapsed, Remaining, Title only, Off */
+}
+
 
 /* Clock-sync plan 3.9: on an RTC second edge, run ONE extra pass of the
  * fully gated task below so the digits change within a main-loop pass
@@ -3609,7 +3665,8 @@ void display_sleep_wake(void) {
         text_present = false;
         text_dirty   = true;
     }
-    if (playback_off(&pb)) clock_force_repaint = true;
+    bool owned = pb_owns();
+    if (playback_off(&pb) && owned) clock_force_repaint = true;
     pb_titled = false;
 }
 
@@ -3642,7 +3699,7 @@ static void wake_paint_step(void) {
  * and its DONE settles the wake's flags (restore_done). */
 bool display_wake_repainted(void) {
     if (!OWNER_IS(PANEL_DASH)) return !lcd_blit_busy();
-    bool no_clock = !splash_cleared || clock_mode == DISPLAY_CLOCK_OFF || pb.active;
+    bool no_clock = !splash_cleared || clock_mode == DISPLAY_CLOCK_OFF || pb_owns();
     bool clock_ok = no_clock || (!wake_clock_due && (int16_t)(clock_gen_painted - wake_clock_target) >= 0);
     return clock_ok && !wake_batt_due && !batt_dirty && display_bus_idle();
 }

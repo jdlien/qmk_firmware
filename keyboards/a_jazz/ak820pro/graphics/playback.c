@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "graphics/playback.h"
 
+#include <stdio.h>
+
 /* From elapsed time, not a count of serviced ticks, so a stretch without
  * housekeeping (Fn+D, an animation) costs nothing. Unsigned wrap keeps
  * `now - from_ms` right across the timer's rollover. */
@@ -65,4 +67,26 @@ uint16_t playback_shown(const playback_t *p, uint32_t now) {
 
 bool playback_ticking(const playback_t *p) {
     return p->ticking && p->guess != PLAYBACK_GUESS_FROZEN;
+}
+
+/* h:mm:ss, or m:ss under an hour; 0xFFFF s is 18:12:15, 8 characters. */
+static uint8_t fmt_hms(char *out, uint16_t sec) {
+    unsigned h = sec / 3600u, m = (sec / 60u) % 60u, s = sec % 60u;
+    return (uint8_t)(h ? snprintf(out, 9, "%u:%02u:%02u", h, m, s) : snprintf(out, 9, "%u:%02u", m, s));
+}
+
+uint8_t playback_format(char *out, uint16_t pos, uint16_t dur, bool remaining) {
+    uint8_t n;
+    if (remaining && dur) {
+        out[0] = '-';
+        n      = (uint8_t)(1u + fmt_hms(out + 1, pos < dur ? (uint16_t)(dur - pos) : 0u));
+    } else {
+        n = fmt_hms(out, pos);
+        if (dur) {
+            out[n++] = '/';
+            n        = (uint8_t)(n + fmt_hms(out + n, dur));
+        }
+    }
+    out[n] = '\0';
+    return n;
 }

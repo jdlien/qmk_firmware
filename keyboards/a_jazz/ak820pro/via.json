@@ -301,6 +301,11 @@
       "name": "PROF_PRV",
       "title": "Previous settings profile",
       "shortName": "Prof-"
+    },
+    {
+      "name": "MUSIC_MODE",
+      "title": "Music: Elapsed / Remaining / Title only / Off",
+      "shortName": "Music"
     }
   ]
 }

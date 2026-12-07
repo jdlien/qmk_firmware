@@ -7,10 +7,17 @@
 #include "menu.h"        /* MENU_LCD_MAX */
 #include "menu_edit.h"   /* menu_edit_external(): an open preview's rollback */
 #include "menu_env.h"
+#include "../kb_eeconfig.h"   /* 12-07: the clock byte's packing, PR_CLOCK's as the live block's */
 
 /* The ranges a record's fields are checked against. menu_glue.c asserts
  * each is the firmware's own. */
 #define PROF_CLOCK_MODES   6u   /* DISPLAY_CLOCK_MODE_COUNT */
+/* 12-07 (plans/MUSIC-DISPLAY-PLAN.md): PR_CLOCK holds the clock in bits 0-2
+ * and the Music setting in bits 3-4 (kb_clock_byte()), bits 5-7 clear, under
+ * PF_CLOCK: the capture, the `*`'s compare (the byte), the range check and
+ * the apply carry both. A record saved before has bits 3-4 clear and loads
+ * Elapsed. A firmware from before rejects a record with them set. */
+_Static_assert(PROF_CLOCK_MODES == KB_CLOCK_MODES, "PR_CLOCK's clock is kb_eeconfig's");
 #define PROF_POWER_MODES   4u   /* POWER_MODE_COUNT */
 #define PROF_BVIEW_PERCENT 1u   /* KB_BATT_VIEW_PERCENT */
 #define PROF_BVIEW_HOURS   2u   /* KB_BATT_VIEW_HOURS */
@@ -157,7 +164,8 @@ static bool body_ok(const uint8_t *rec) {
     if ((f & PF_LCD) && rec[PR_LCD] > MENU_LCD_MAX) return false;
     if ((f & PF_LOCKS) && rec[PR_LOCKS] > ENV_IND_MAX) return false;
     if ((f & PF_CHARGING) && rec[PR_CHARGING] > ENV_IND_MAX) return false;
-    if ((f & PF_CLOCK) && rec[PR_CLOCK] >= PROF_CLOCK_MODES) return false;
+    if ((f & PF_CLOCK) && ((rec[PR_CLOCK] & KB_CLOCK_BYTE_SPARE) || kb_clock_byte_clock(rec[PR_CLOCK]) >= PROF_CLOCK_MODES))
+        return false;   /* the clock, Music beside it (any of its four), nothing else */
     if (f & PF_BVIEW) {   /* the readout 1-3 or Icon only's bit alone, one face or none, nothing else */
         uint8_t b = rec[PR_BVIEW], v = (uint8_t)(b & PROF_BVIEW_VIEW);
         bool    bad_view = (b & PROF_BVIEW_ICONBIT) ? v != 0u : v < PROF_BVIEW_PERCENT || v > PROF_BVIEW_BOTH;
@@ -388,7 +396,7 @@ static void capture_body(uint8_t *rec, uint8_t fields) {
     rec[PR_LCD]      = env_lcd_level();
     rec[PR_LOCKS]    = env_ind_level(ENV_IND_LOCKS);
     rec[PR_CHARGING] = env_ind_level(ENV_IND_CHARGING);
-    rec[PR_CLOCK]    = env_clock_mode();
+    rec[PR_CLOCK]    = kb_clock_byte(env_clock_mode(), env_music_mode());   /* 12-07: Music beside the clock */
     rec[PR_BVIEW]    = (uint8_t)(view_bits(env_batt_view()) | face_bits(env_font()));   /* 10-28: the face beside it */
     if (fields & PF_POWER) rec[PR_POWER] = env_power_mode();
 }
@@ -433,7 +441,10 @@ uint8_t prof_apply(const uint8_t *rec, bool live) {
     if (f & PF_LCD) env_lcd_set(rec[PR_LCD], true);
     if (f & PF_LOCKS) env_ind_set(ENV_IND_LOCKS, rec[PR_LOCKS], true);
     if (f & PF_CHARGING) env_ind_set(ENV_IND_CHARGING, rec[PR_CHARGING], true);
-    if (f & PF_CLOCK) env_clock_set(rec[PR_CLOCK]);
+    if (f & PF_CLOCK) {
+        env_clock_set(kb_clock_byte_clock(rec[PR_CLOCK]));
+        env_music_set(kb_clock_byte_music(rec[PR_CLOCK]));   /* 12-07 */
+    }
     if (f & PF_BVIEW) {
         env_batt_view_set(view_of(rec[PR_BVIEW]));
         menu_font_set(face_of(rec[PR_BVIEW]));   /* 10-28: re-lays out an open menu, redraws the song text */

@@ -53,3 +53,25 @@ bool playback_service(playback_t *p, uint32_t now);
 uint16_t playback_shown(const playback_t *p, uint32_t now);
 /* Ticking as shown: the host's word, unless a key froze it. */
 bool playback_ticking(const playback_t *p);
+
+/* How the dashboard shows a song: the menu's Music setting and Fn+M
+ * (plans/MUSIC-DISPLAY-PLAN.md). Persisted (kb_eeconfig's clock byte, bits
+ * 3-4; a profile's PR_CLOCK, the same bits): the values are frozen, 0 the
+ * default, so a zeroed or older byte reads Elapsed.
+ *   Elapsed    the song's lines, and the readout "pos/dur" in the clock's band
+ *   Remaining  the song's lines, and "-left" in the band
+ *   Title only the song's lines; the band keeps the clock
+ *   Off        neither: the clock's band and an empty text slot */
+enum { PLAYBACK_MUSIC_ELAPSED = 0, PLAYBACK_MUSIC_REMAINING, PLAYBACK_MUSIC_TITLE, PLAYBACK_MUSIC_OFF, PLAYBACK_MUSIC_MODES };
+
+/* The readout takes the clock's band: playing, in Elapsed or Remaining. */
+static inline bool playback_owns_band(bool active, uint8_t music) {
+    return active && (music == PLAYBACK_MUSIC_ELAPSED || music == PLAYBACK_MUSIC_REMAINING);
+}
+
+/* The band's text for a position and a duration (0 unknown): "2:34/18:45";
+ * in Remaining "-16:11", the duration less the position; without a duration
+ * the position alone in both. Hours only when there are any ("1:02:03").
+ * out: PLAYBACK_TEXT_MAX + 1. Returns the length. */
+#define PLAYBACK_TEXT_MAX 17   /* "18:12:15/18:12:15", 0xFFFF s twice */
+uint8_t playback_format(char *out, uint16_t pos, uint16_t dur, bool remaining);

@@ -17,6 +17,7 @@
 #include "kb_eeconfig.h"
 #include "bluetooth/ch582f_ajazz.h"
 #include "graphics/display.h"   /* DISPLAY_CLOCK_MODE_COUNT */
+#include "graphics/playback.h"  /* PLAYBACK_MUSIC_MODES */
 #include "power.h"              /* POWER_MODE_COUNT */
 #include "indicators.h"         /* IND_LOCKS, IND_CHARGING */
 #include "indicator_levels.h"   /* IND_LEVEL_MAX */
@@ -30,13 +31,15 @@
  * readout, P4) the same day, each with a version bump. Byte 9's bit 2, the
  * menu's face (10-28), took no bump: a zeroed byte reads Large, the default,
  * and a firmware from before reads the bit set as garbage (percent). Nor did
- * its bit 4, the readout's Icon only (10-30), for the same reasons. */
+ * its bit 4, the readout's Icon only (10-30), for the same reasons. Nor did
+ * byte 4's bits 3-4, the Music setting (12-07): a zeroed pair reads Elapsed,
+ * and a firmware from before reads them set as garbage (its default clock). */
 typedef struct __attribute__((packed)) {
     uint8_t bt_profile;        // last BT slot selected (CH582_PROFILE_BT_1..3)
     uint8_t rtc_period_lo;     // converged RTC divider period, LE; 0 = unset
     uint8_t rtc_period_hi;
     uint8_t lcd_brightness_p1; // backlight level + 1; 0 = unset
-    uint8_t clock_mode_p1;     // clock band format (display_clock_mode) + 1; 0 = unset
+    uint8_t clock_mode_p1;     // bits 0-2 the clock band format (display_clock_mode) + 1, 0 = unset; bits 3-4 the Music setting (12-07, kb_eeconfig.h)
     uint8_t batt_level_p1;     // battery level in 0.5 % steps + 1 (1..201); 0 = unset
     uint8_t power_mode_p1;     // power mode (power_mode_t) + 1; 0 = unset
     uint8_t ind_locks_p1;      // the lock lights' level (0-100) + 1; 0 = unset
@@ -133,18 +136,44 @@ void kb_eeconfig_set_lcd_brightness(uint8_t level) {
     kb_mark_dirty();
 }
 
+_Static_assert(KB_CLOCK_MODES == DISPLAY_CLOCK_MODE_COUNT && KB_CLOCK_MODES + 1u <= KB_CLOCK_BYTE_CLOCK,
+               "the clock + 1 in the clock byte's bits 0-2");
+_Static_assert(KB_MUSIC_MODES == PLAYBACK_MUSIC_MODES && KB_MUSIC_MODES - 1u <= (KB_CLOCK_BYTE_MUSIC >> 3),
+               "the Music setting in its bits 3-4");
+
+/* The clock byte read whole: garbage (a spare bit set, or a clock past the
+ * last) is neither a clock nor a Music value. */
+static bool clock_byte_ok(void) {
+    uint8_t b = kb_config.clock_mode_p1;
+    return !(b & KB_CLOCK_BYTE_SPARE) && kb_clock_byte_clock(b) <= DISPLAY_CLOCK_MODE_COUNT;
+}
+
 bool kb_eeconfig_get_clock_mode(uint8_t *mode) {
-    if (kb_config.clock_mode_p1 == 0 || kb_config.clock_mode_p1 > DISPLAY_CLOCK_MODE_COUNT) {
+    uint8_t p1 = kb_clock_byte_clock(kb_config.clock_mode_p1);
+    if (!clock_byte_ok() || p1 == 0) {
         return false;   /* unset, or garbage */
     }
-    *mode = (uint8_t)(kb_config.clock_mode_p1 - 1);
+    *mode = (uint8_t)(p1 - 1);
     return true;
 }
 
 void kb_eeconfig_set_clock_mode(uint8_t mode) {
-    uint8_t p1 = (uint8_t)(mode + 1);
-    if (kb_config.clock_mode_p1 == p1) return;
-    kb_config.clock_mode_p1 = p1;
+    if (mode >= DISPLAY_CLOCK_MODE_COUNT) return;
+    uint8_t b = kb_clock_byte((uint8_t)(mode + 1), clock_byte_ok() ? kb_clock_byte_music(kb_config.clock_mode_p1) : 0u);
+    if (kb_config.clock_mode_p1 == b) return;
+    kb_config.clock_mode_p1 = b;
+    kb_mark_dirty();
+}
+
+uint8_t kb_eeconfig_get_music_mode(void) {
+    return clock_byte_ok() ? kb_clock_byte_music(kb_config.clock_mode_p1) : PLAYBACK_MUSIC_ELAPSED;
+}
+
+void kb_eeconfig_set_music_mode(uint8_t music) {
+    if (music >= PLAYBACK_MUSIC_MODES) return;
+    uint8_t b = kb_clock_byte(clock_byte_ok() ? kb_clock_byte_clock(kb_config.clock_mode_p1) : 0u, music);
+    if (kb_config.clock_mode_p1 == b) return;
+    kb_config.clock_mode_p1 = b;
     kb_mark_dirty();
 }
 

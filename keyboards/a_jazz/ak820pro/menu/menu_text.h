@@ -64,6 +64,7 @@ static inline uint8_t mt_cell_h(uint8_t face) { return face != MT_SMALL ? MT_CEL
 #define MT_I_DELETE     "\xa9\xaa"   /* the trashcan */
 #define MT_I_RESET      "\xab"       /* Reset settings (10-27): the anticlockwise circle arrow */
 #define MT_I_FONT       "\xac\xad"   /* Font (10-28): a large A and a small one */
+#define MT_I_MUSIC      "\xae\xaf"   /* Music (12-07): a pair of notes, nf-fa-music */
 
 /* A line as a slot paints it: `lead` pixels, then `cells` glyph cells (the
  * string, padded with spaces, codes the face hasn't shown as '?'), then

@@ -25,6 +25,8 @@ uint8_t  env_power_mode(void);          /* 0 Always on, 1 Balanced, 2 Power save
 void     env_power_set(uint8_t m);      /* power_set_mode() */
 uint8_t  env_clock_mode(void);          /* enum display_clock_mode: 0 24H, 1 12H, 2 OFF, 3 DATE, 4 24H_HM, 5 12H_HM */
 void     env_clock_set(uint8_t m);      /* display_set_clock_mode() + kb_eeconfig_set_clock_mode() */
+uint8_t  env_music_mode(void);          /* 12-07, the Music setting: 0 Elapsed, 1 Remaining, 2 Title only, 3 Off (PLAYBACK_MUSIC_*) */
+void     env_music_set(uint8_t m);      /* display_set_music_mode() + kb_eeconfig_set_music_mode(), as Fn+M */
 void     env_health_reset(void);        /* health_reset() + display_debug_refresh() */
 /* The Clock's examples (10-25): the RTC's time now (rtc_get_time()); false
  * while it isn't set. */

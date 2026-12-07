@@ -7,6 +7,7 @@
 #include "connection.h"
 
 #include "graphics/display.h"
+#include "graphics/playback.h"   /* PLAYBACK_MUSIC_MODES: Fn+M */
 #include "graphics/lcd_bus.h"
 #include "bluetooth/ch582f_ajazz.h"
 #include "rtc/rtc.h"
@@ -439,6 +440,23 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                     "Clock 24h:ss", "Clock 12h:ss", "Clock off", "Clock date", "Clock 24h", "Clock 12h",
                 };
                 display_set_param_status(clock_mode_names[m]);
+#endif
+            }
+            return false;
+        case MUSIC_MODE:
+            if (record->event.pressed) {
+                /* The Music setting (plans/MUSIC-DISPLAY-PLAN.md), in the
+                 * menu's order: Elapsed -> Remaining -> Title only -> Off ->
+                 * Elapsed. Persisted as Fn+C's, in the clock's byte; the menu
+                 * reads it back (its latch, as the clock's). */
+                uint8_t m = display_music_mode_next(display_get_music_mode());
+                display_set_music_mode(m);
+                kb_eeconfig_set_music_mode(m);
+#ifdef PARAM_OVERLAY
+                static const char *const music_mode_names[PLAYBACK_MUSIC_MODES] = {   /* 12 characters at most */
+                    "Music time", "Music left", "Music title", "Music off",
+                };
+                display_set_param_status(music_mode_names[m]);
 #endif
             }
             return false;

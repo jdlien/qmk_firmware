@@ -42,9 +42,31 @@ void kb_eeconfig_set_lcd_brightness(uint8_t level);
 
 /* Clock band format (enum display_clock_mode: 0 = 24h, 1 = 12h, 2 = off).
  * Returns false when unset (fresh block) or garbage -- the caller keeps its
- * compile-time default (24h). */
+ * compile-time default (24h). The setter keeps the Music bits. */
 bool kb_eeconfig_get_clock_mode(uint8_t *mode);
 void kb_eeconfig_set_clock_mode(uint8_t mode);
+
+/* The clock byte (12-07, plans/MUSIC-DISPLAY-PLAN.md): the clock in bits 0-2
+ * (the block's clock_mode_p1 as the mode + 1, 0 unset; a profile's PR_CLOCK
+ * as the mode), the Music setting in bits 3-4 (PLAYBACK_MUSIC_*, 0 Elapsed),
+ * bits 5-7 clear. A zeroed or older byte reads Elapsed; a firmware from before
+ * reads a byte with Music's bits set as garbage, and rejects a profile record
+ * holding one. Pure, for profiles.c and the host tests. */
+#define KB_CLOCK_MODES      6u      /* DISPLAY_CLOCK_MODE_COUNT (kb_eeconfig.c asserts it) */
+#define KB_MUSIC_MODES      4u      /* PLAYBACK_MUSIC_MODES (kb_eeconfig.c asserts it) */
+#define KB_CLOCK_BYTE_CLOCK 0x07u
+#define KB_CLOCK_BYTE_MUSIC 0x18u
+#define KB_CLOCK_BYTE_SPARE 0xE0u
+static inline uint8_t kb_clock_byte(uint8_t clock, uint8_t music) {
+    return (uint8_t)((clock & KB_CLOCK_BYTE_CLOCK) | (uint8_t)((music << 3) & KB_CLOCK_BYTE_MUSIC));
+}
+static inline uint8_t kb_clock_byte_clock(uint8_t b) { return (uint8_t)(b & KB_CLOCK_BYTE_CLOCK); }
+static inline uint8_t kb_clock_byte_music(uint8_t b) { return (uint8_t)((b & KB_CLOCK_BYTE_MUSIC) >> 3); }
+
+/* The Music setting (PLAYBACK_MUSIC_*): Elapsed when unset or garbage. The
+ * setter ignores anything past Off and keeps the clock's bits. */
+uint8_t kb_eeconfig_get_music_mode(void);
+void    kb_eeconfig_set_music_mode(uint8_t music);
 
 /* The battery level (battery.c), in per mille, kept to 0.5 %. It
  * exists for one case: a reboot at the top clamp, where `5C` reads 100 and the

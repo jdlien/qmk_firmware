@@ -8,35 +8,16 @@
 
 #include <stdint.h>
 
-#define MENU_HELP_TOPICS 3
+#define MENU_HELP_TOPICS 1
 
 static const char *const menu_help_titles[MENU_HELP_TOPICS] = {
-    "Using the menu",
-    "Customizing",
     "Shortcuts",
 };
 
 /* A topic's lines are menu_help_lines[menu_help_start[t] .. menu_help_start[t + 1]). */
-static const uint8_t menu_help_start[MENU_HELP_TOPICS + 1] = {0, 7, 15, 26};
+static const uint8_t menu_help_start[MENU_HELP_TOPICS + 1] = {0, 12};
 
-static const char *const menu_help_lines[26] = {
-    /* Using the menu */
-    "Turn: move",
-    "Click: choose, save",
-    "Hold: back, cancel",
-    "Fn+click: close",
-    "",
-    "Auto-closes after",
-    "60 seconds idle.",
-    /* Customizing */
-    "Remap keys & knob at",
-    "usevia.app over USB",
-    "",
-    "Load via.json from",
-    "the repo: Settings,",
-    "Show Design tab,",
-    "Load Draft",
-    "Definition.",
+static const char *const menu_help_lines[12] = {
     /* Shortcuts */
     "Fn+Q/W/E  BT slot",
     "  hold 2 s: pair",
@@ -47,40 +28,19 @@ static const char *const menu_help_lines[26] = {
     "Fn+\\      effect",
     "Fn+B      power mode",
     "Fn+C      clock",
+    "Fn+M      music",
     "Fn+PgUp/Dn screen",
     "Fn+Esc    bootloader",
 };
 
 /* Large's (plans/MENU-8X16-PLAN.md): the same three, wrapped at 15. */
 static const char *const menu_help_titles_l[MENU_HELP_TOPICS] = {
-    "Menu basics",
-    "Customizing",
     "Shortcuts",
 };
 
-static const uint8_t menu_help_start_l[MENU_HELP_TOPICS + 1] = {0, 7, 18, 31};
+static const uint8_t menu_help_start_l[MENU_HELP_TOPICS + 1] = {0, 14};
 
-static const char *const menu_help_lines_l[31] = {
-    /* Menu basics */
-    "Turn: move",
-    "Click: choose",
-    "Hold: back",
-    "Fn+click: close",
-    "",
-    "Closes after 60",
-    "seconds idle.",
-    /* Customizing */
-    "Remap keys and",
-    "the knob at",
-    "usevia.app over",
-    "USB.",
-    "",
-    "Load via.json",
-    "from the repo:",
-    "Settings, Show",
-    "Design tab,",
-    "Load Draft",
-    "Definition.",
+static const char *const menu_help_lines_l[14] = {
     /* Shortcuts */
     "Fn+QWE  BT 1-3",
     " hold 2 s: pair",
@@ -91,6 +51,7 @@ static const char *const menu_help_lines_l[31] = {
     "Fn+\\    effect",
     "Fn+B    power",
     "Fn+C    clock",
+    "Fn+M    music",
     "Fn+PgUp/Dn",
     "        screen",
     "Fn+Esc",

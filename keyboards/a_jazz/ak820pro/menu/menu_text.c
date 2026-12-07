@@ -9,7 +9,7 @@
 
 _Static_assert(MT_CELL_W == FONT_MONO_W && MT_CELL_H == FONT_MONO_H, "menu_text.h's cell is the face's");
 _Static_assert(MT_CELL_W_L == FONT_LARGE_W && MT_CELL_H_L == FONT_LARGE_H, "menu_text.h's Large cell is the face's");
-_Static_assert(FONT_MONO_XFIRST == 0x80 && FONT_MONO_N - FONT_MONO_ASCII == 46, "menu_text.h's MT_LSAQUO..MT_I_FONT");
+_Static_assert(FONT_MONO_XFIRST == 0x80 && FONT_MONO_N - FONT_MONO_ASCII == 48, "menu_text.h's MT_LSAQUO..MT_I_MUSIC (12-07)");
 _Static_assert(FONT_LARGE_N == FONT_MONO_N, "the faces share their codes");
 _Static_assert(FONT_REGULAR_N == FONT_MONO_ASCII && FONT_MONO_FIRST == 0x20, "Regular: the ASCII, Bold's extras");
 

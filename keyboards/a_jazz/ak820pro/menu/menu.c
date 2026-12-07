@@ -15,6 +15,8 @@
 #include "menu_slots.h"
 #include "menu_text.h"
 #include "profiles.h"   /* P5b: the settings profiles' pages */
+#include "../kb_eeconfig.h"   /* 12-07: the clock byte's packing (a profile's PR_CLOCK holds Music too) */
+#include "../graphics/playback.h"   /* 12-07: the Music setting's values, PLAYBACK_MUSIC_* */
 #include "../graphics/res/menu_text_pages.h"
 #include "../graphics/batt_text.h"   /* P4: the Battery choice previews the dashboard's text */
 #include "../graphics/power_bulb.h"  /* 10-27: the Power choice's bulbs, the battery row's */
@@ -27,7 +29,11 @@ enum {
     N_TOP, N_POWER, N_CLOCK, N_DIAG, N_HELP, N_ABOUT, N_EXIT,   /* 1-7 */
     N_HEALTH, N_MORE, N_RESET,                                  /* 8-10; N_MORE, Help's More info (P1d), the
                                                                  * Camera page's number (retired 10-28) */
-    N_TOPIC0, N_TOPIC1, N_TOPIC2,                               /* 11-13: Help's topics */
+    N_MUSIC, N_MOPT,                                            /* 11-12: 12-07, Music, its page; an option, its value in
+                                                                 * val (plans/MUSIC-DISPLAY-PLAN.md): Help's Using the menu
+                                                                 * and Customizing until then, dropped */
+    N_TOPIC0,                                                   /* 13: Help's one topic, Shortcuts, its number kept (screen
+                                                                 * 29); menu_help_*[0] */
     N_FREE14,                                                   /* 14: Pro tips' until 11-10, free; kept so no later
                                                                  * node renumbers */
     N_BACK,                                                     /* 15: "‹ Back" */
@@ -62,7 +68,7 @@ enum {
 /* RK_ITEM's signature holds the node in bits 8-13, under its kind's bit 14:
  * 63 is the last that fits (0x7F00-0x7FFF, below RK_TEXT's 0x8000). */
 _Static_assert(N_COUNT <= 64, "a row's node is 6 bits");   /* 64 since Icon only: the next node widens row_sig */
-_Static_assert(MENU_HELP_TOPICS == 3, "Help's three topics, N_TOPIC0-2 (Pro tips dropped 11-10)");
+_Static_assert(MENU_HELP_TOPICS == 1, "Help's one topic, N_TOPIC0 (Pro tips dropped 11-10; Using the menu and Customizing 12-07)");
 static bool is_pslot(uint8_t node) { return node == N_PSLOT; }
 
 /* The top level's order (P4, JD 10-25): Battery under Clock, and
@@ -73,9 +79,10 @@ static bool is_pslot(uint8_t node) { return node == N_PSLOT; }
  * 10-28: Font under Bootloader; and About into Diagnostics as System info
  * (JD: "possibly the lowest value item ... more like a 'System Status'
  * page"), so fourteen rows: Large's two pages of seven, Small's eight and
- * six. */
+ * six. 12-07: Music in Bootloader's place, Bootloader into Diagnostics
+ * (plans/MUSIC-DISPLAY-PLAN.md). */
 static const uint8_t top_rows[]   = {N_LIGHT, N_SCREEN, N_CONN,     N_POWER, N_IND,  N_CLOCK, N_BATT,
-                                     N_PROFILES, N_BOOT, N_FONT, N_DEFAULTS, N_DIAG, N_HELP, N_EXIT};
+                                     N_PROFILES, N_MUSIC, N_FONT, N_DEFAULTS, N_DIAG, N_HELP, N_EXIT};
 static const uint8_t light_rows[] = {N_BACK, N_EFFECT, N_BRIGHT, N_HUE, N_SAT, N_SPEED, N_LIGHTS};
 static const uint8_t ind_rows[]   = {N_BACK, N_LOCKS, N_CHGL};
 static const uint8_t conn_rows[]  = {N_BACK, N_BT0, N_BT1, N_BT2, N_PAIRNOW};   /* P3: on BT */
@@ -86,12 +93,14 @@ static const uint8_t conn_rows[]  = {N_BACK, N_BT0, N_BT1, N_BT2, N_PAIRNOW};   
  * question was settled (docs/leds.md, "The blink is the consolidation"). */
 #if defined(AK820_DEV_HOOKS) || defined(MENU_HOST_TEST)
 #    define MENU_PROBE 1
-static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_HEALTH, N_RESET, N_PROBE};
+static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_BOOT, N_HEALTH, N_RESET, N_PROBE};
 #else
-static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_HEALTH, N_RESET};   /* 10-28: About, as System info; no Camera page */
+static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_BOOT, N_HEALTH, N_RESET};   /* 10-28: About, as System info; no Camera page;
+                                                                                    * 12-07: Bootloader, from the top level */
 #endif
-#define DIAG_ROW_HEALTH 2u   /* menu_return_from_diag()'s row: the debug page's */
-static const uint8_t help_rows[]  = {N_BACK, N_TOPIC0, N_TOPIC1, N_TOPIC2, N_MORE};   /* P1d: More info last */
+#define DIAG_ROW_HEALTH 3u   /* menu_return_from_diag()'s row: the debug page's */
+_Static_assert(DIAG_ROW_HEALTH < sizeof diag_rows, "the Health page's row");
+static const uint8_t help_rows[]  = {N_BACK, N_TOPIC0, N_MORE};   /* P1d: More info last; 12-07: Shortcuts the one topic */
 static const uint8_t power_rows[] = {N_BACK, N_POW0, N_POW1, N_POW2, N_POW3};
 static const uint8_t clock_rows[] = {N_BACK, N_CLK0, N_CLK1, N_CLK2, N_CLK3, N_CLK4, N_CLK5};
 static const uint8_t batt_rows[]  = {N_BACK, N_BV0, N_BV1, N_BV2, N_BV3};   /* P4; Both, 10-26; Icon only, 10-30 */
@@ -178,6 +187,7 @@ static int8_t clk_row(uint8_t node) {
     return -1;
 }
 static const char *clock_example(uint8_t row, char *buf);   /* by row_sig(), below */
+static const char *music_sample(uint8_t music, char *buf);  /* 12-07: the Music page's right column, below */
 /* P4: the battery readout, by its row (0 percent, 1 hours, 2 both: JD,
  * 10-26; 3 the icon alone: JD, 10-27), and the top level's value (Large's:
  * "%" and "Icon"). A row is its view less one (BATT_VIEW_*). */
@@ -189,6 +199,14 @@ static int8_t bv_row(uint8_t node) {
     if (node == N_BV0 || node == N_BV1) return (int8_t)(node - N_BV0);
     return node == N_BV2 ? 2 : node == N_BV3 ? 3 : -1;
 }
+/* 12-07, the Music setting (plans/MUSIC-DISPLAY-PLAN.md): its options by
+ * value (PLAYBACK_MUSIC_*), the top level's value and the page's names; in
+ * Large (15 columns) the short ones. Each option's sample is what the clock's
+ * band shows in it: fixed for the readouts, the clock for Title only
+ * (music_sample()). */
+#define MUSIC_ROWS PLAYBACK_MUSIC_MODES
+static const char *const music_full[MUSIC_ROWS]  = {"Elapsed", "Remaining", "Title only", "Off"};
+static const char *const music_short[MUSIC_ROWS] = {"Elapsed", "Remain", "Title", "Off"};
 /* Battery's note under the choice: from row 5 in both faces, under Icon
  * only's row 4, a grey rule over its first line in place of the gap (JD,
  * 10-27); Small's three lines, Large's two. */
@@ -330,11 +348,12 @@ static const char *label_of(uint8_t node) {
         case N_PRENAME: return "Rename";   /* P5c */
         case N_PNEW:   return "+ Save new";   /* P5d: the `+` in the check box's cells, the names' column */
         case N_FONT:   return "Font";         /* 10-28 */
+        case N_MUSIC:  return "Music";        /* 12-07 */
         case N_MORE:   return "More info";    /* P1d */
         default: break;
     }
     if (node >= N_BT0 && node <= N_BT2) return slot_names[node - N_BT0];
-    if (node >= N_TOPIC0 && node <= N_TOPIC2) return help_title((uint8_t)(node - N_TOPIC0));
+    if (node == N_TOPIC0) return help_title(0);
     if (node >= N_POW0 && node <= N_POW3) return power_full[node - N_POW0];
     if (clk_row(node) >= 0) return clock_full[clk_row(node)];
     if (bv_row(node) >= 0) return batt_full[bv_row(node)];
@@ -354,7 +373,6 @@ static const char *icon_of(uint8_t node) {
         case N_EXIT:  return MT_I_EXIT " ";
         case N_LIGHT: return MT_I_LIGHT " ";   /* P1b */
         case N_SCREEN: return MT_I_SCREEN;
-        case N_BOOT:  return MT_I_BOOT;
         case N_DEFAULTS: return MT_I_RESET " ";   /* 10-27: the circle arrow (JD: "arrow-rotate-left") */
         case N_IND:   return MT_I_IND;    /* P2a: the sun (JD's pick) */
         case N_CONN:  return MT_I_CONN;   /* Bluetooth */
@@ -365,6 +383,9 @@ static const char *icon_of(uint8_t node) {
         case N_PRENAME: return MT_I_RENAME " ";
         case N_PDELETE: return MT_I_DELETE;
         case N_FONT:   return MT_I_FONT;   /* 10-28: a large A and a small one */
+        case N_MUSIC:  return MT_I_MUSIC;  /* 12-07: a pair of notes */
+        /* 12-07: N_BOOT has none, in Diagnostics with the other rows (its
+         * page's title takes Diagnostics' chip, as System info's) */
         default:      return NULL;
     }
 }
@@ -382,6 +403,7 @@ typedef struct { uint8_t node, cursor, top; } frame_t;
 static frame_t  stack[4];   /* P5b: the top level, Profiles, a slot's page, its confirm */
 static uint8_t  depth;
 static uint8_t  model_power, model_clock;   /* the latched model (external changes: Fn+B, Fn+C) */
+static uint8_t  model_music;                /* 12-07: the Music setting's, latched as the clock's (Fn+M) */
 static uint8_t  title_id;                   /* the latched title: a screen's, a flash's or the hint */
 static uint8_t  flash_id;                   /* 0 none */
 static uint16_t flash_t0;                   /* 16-bit ms */
@@ -502,6 +524,7 @@ static uint8_t row_count(uint8_t node) {
     if (node == N_LIGHTS) return 3;
     if (node == N_PROFILES) return (uint8_t)(2u + pfs_saved());   /* P5d: Back, the saved slots, Save new */
     if (node == N_FONT) return 4;   /* Back, 8px, 10px, 10px bold */
+    if (node == N_MUSIC) return (uint8_t)(1u + MUSIC_ROWS);   /* 12-07: Back and the four */
     uint8_t n;
     (void)rows_of(node, &n);
     return n;
@@ -512,6 +535,11 @@ static uint8_t row_node(uint8_t node, uint8_t i, uint8_t *val) {
         if (!i) return N_BACK;
         *val = (uint8_t)(i - 1u);
         return node == N_EFFECT ? N_EFFOPT : N_LTSOPT;
+    }
+    if (node == N_MUSIC) {   /* 12-07: an option's value in val, PLAYBACK_MUSIC_* (the page's order) */
+        if (!i) return N_BACK;
+        *val = (uint8_t)(i - 1u);
+        return i <= MUSIC_ROWS ? N_MOPT : N_NONE;
     }
     if (node == N_FONT) {   /* 10-28: an option's face in val, ENV_FONT_* (font_opt[]'s order) */
         if (!i) return N_BACK;
@@ -544,7 +572,7 @@ static uint8_t row_index(uint8_t list, uint8_t node) {
         if (row_node(list, i, &v) == node) return i;
     return 0;
 }
-static bool is_topic(uint8_t node) { return node >= N_TOPIC0 && node <= N_TOPIC2; }
+static bool is_topic(uint8_t node) { return node == N_TOPIC0; }
 static bool is_list(uint8_t node) {
     return node == N_TOP || node == N_DIAG || node == N_HELP || node == N_LIGHT || node == N_IND || node == N_CONN ||
            node == N_PROFILES || is_pslot(node) || node == N_PROBE;
@@ -554,11 +582,11 @@ static bool is_bt_screen(uint8_t node) { return node == N_CONN || node == N_PAIR
  * knob's rest (menu_tick()), each one a re-layout of the whole menu. */
 static bool is_preview(uint8_t node) { return node == N_EFFECT || node == N_LIGHTS || node == N_FONT; }
 static bool is_choice(uint8_t node) {
-    return node == N_POWER || node == N_CLOCK || node == N_BATT || node == N_FONT || is_preview(node);
+    return node == N_POWER || node == N_CLOCK || node == N_BATT || node == N_FONT || node == N_MUSIC || is_preview(node);
 }
 static bool is_option(uint8_t node) {   /* a row a check box marks: a choice's option, or a slot (P3; P5b's) */
     return (node >= N_POW0 && node <= N_CLK3) || node == N_EFFOPT || node == N_LTSOPT || (node >= N_BT0 && node <= N_BT2) ||
-           bv_row(node) >= 0 || node == N_CLK4 || node == N_CLK5 || is_pslot(node) || node == N_FOPT;
+           bv_row(node) >= 0 || node == N_CLK4 || node == N_CLK5 || is_pslot(node) || node == N_FOPT || node == N_MOPT;
 }
 static bool is_ind_editor(uint8_t node) { return node == N_LOCKS || node == N_CHGL; }   /* P2a */
 static bool is_editor(uint8_t node) { return node == N_SCREEN || (node >= N_BRIGHT && node <= N_SPEED) || is_ind_editor(node); }
@@ -613,6 +641,7 @@ static uint8_t saved_row(uint8_t node) {
     if (node == N_EFFECT) return (uint8_t)(effect_index(me_saved()) + 1);
     if (node == N_LIGHTS) return me_saved() ? 2u : 1u;
     if (node == N_BATT) return env_batt_view();   /* P4: a view's row is its value, 1-3 */
+    if (node == N_MUSIC) return (uint8_t)(1u + model_music % MUSIC_ROWS);   /* 12-07: the latch's */
     if (node == N_FONT)   /* 10-28: the saved face's row (me_saved(): never the preview's) */
         for (uint8_t i = 0; i < 3u; i++)
             if (font_opt[i] == me_saved()) return (uint8_t)(1u + i);
@@ -637,7 +666,8 @@ enum { T_TOP = 1, T_POWER, T_CLOCK, T_DIAG, T_HELP, T_ABOUT, T_TOPIC0, T_RESET =
        T_DEFAULTS, T_DEFAULTS_DONE,                                                         /* 64-65: Reset settings (10-27) */
        T_PROBE,                                                                             /* 66: dev's Floor probe (11-04; the Write test's five, 66-70, until then) */
        T_FONT,                                                                              /* 67: 10-28 (71 until 11-04) */
-       T_MORE };                                                                            /* 68: P1d, More info (72 until 11-04) */
+       T_MORE,                                                                              /* 68: P1d, More info (72 until 11-04) */
+       T_MUSIC };                                                                           /* 69: 12-07 */
 _Static_assert(T_RESET == 11, "the title ids: the design's table");
 
 static uint8_t screen_title(void) {
@@ -675,6 +705,7 @@ static uint8_t screen_title(void) {
         case N_PDELETE: return T_PDELETE;
         case N_PRENAME: return T_PRENAME;
         case N_FONT:   return T_FONT;
+        case N_MUSIC:  return T_MUSIC;
         case N_MORE:   return T_MORE;
         default:      return is_topic(n)   ? (uint8_t)(T_TOPIC0 + (n - N_TOPIC0))
                              : is_pslot(n) ? (uint8_t)(T_PSLOT0 + pslot)
@@ -748,6 +779,7 @@ static const char *title_text(uint8_t id) {
         case T_DEFAULTS_DONE: return "Settings reset";
         case T_FONT:       return "Font";                 /* 10-28 */
         case T_MORE:       return "More info";            /* P1d */
+        case T_MUSIC:      return "Music";                /* 12-07 */
 #ifdef MENU_PROBE
         case T_PROBE:      return "Floor probe";          /* 11-04, dev */
 #endif
@@ -770,7 +802,7 @@ static const char *title_icon(uint8_t id) {
         case T_HELP:  return icon_of(N_HELP);
         case T_ABOUT: return icon_of(N_DIAG);   /* 10-28: System info, a Diagnostics page */
         case T_SCREEN: return icon_of(N_SCREEN);
-        case T_BOOT:   return icon_of(N_BOOT);
+        case T_BOOT:   return icon_of(N_DIAG);   /* 12-07: a Diagnostics page, as System info */
         case T_DEFAULTS: return icon_of(N_DEFAULTS);
 #ifdef MENU_PROBE
         case T_PROBE:  return icon_of(N_DIAG);
@@ -782,6 +814,7 @@ static const char *title_icon(uint8_t id) {
         case T_PAIRING: return icon_of(N_CONN);
         case T_BATT:   return icon_of(N_BATT);
         case T_FONT:   return icon_of(N_FONT);
+        case T_MUSIC:  return icon_of(N_MUSIC);
         default:       return id >= T_LIGHT && id <= T_LIGHTS        ? icon_of(N_LIGHT)
                             : (id >= T_PROFILES && id <= T_PDELETE) || id == T_PRENAME ? icon_of(N_PROFILES)   /* P5b */
                                                                    : "";
@@ -1123,6 +1156,7 @@ static row_t row_at(uint8_t r) {
     if (x.node == N_POWER) x.val = model_power & 3u;
     else if (x.node == N_CLOCK) x.val = model_clock < CLOCK_ROWS ? model_clock : 0u;
     else if (x.node == N_BATT) x.val = (uint8_t)((env_batt_view() - 1u) % BATT_VIEWS);   /* P4: only the menu changes it, so no latch */
+    else if (x.node == N_MUSIC) x.val = model_music % MUSIC_ROWS;   /* 12-07: the latch's (Fn+M) */
     else if (x.node == N_CONN) x.val = link_code();   /* P3: the link, link_names[] */
     else if (x.node == N_PAIRNOW) x.val = (uint8_t)(link_slot() > 2u ? 2u : link_slot());   /* the slot it pairs */
     else if (x.node >= N_BT0 && x.node <= N_BT2) {   /* the current slot: its check, and its link's word */
@@ -1145,7 +1179,7 @@ static row_t row_at(uint8_t r) {
         x.bullet = pg.pr.editing == val;
     }
 #endif
-    else if (x.node == N_EFFOPT || x.node == N_LTSOPT || x.node == N_FOPT) x.val = val;
+    else if (x.node == N_EFFOPT || x.node == N_LTSOPT || x.node == N_FOPT || x.node == N_MOPT) x.val = val;
     else if (x.node == N_FONT) x.val = env_font();   /* 10-28: the saved value; only the menu and a restore change it */
     else if (value_which(x.node) >= 0) {
         x.kind = RK_VALUE;
@@ -1242,7 +1276,8 @@ static void prof_summary(uint8_t slot, uint8_t line, char *out) {
         else snprintf(b, sizeof b, "--");
         memcpy(out + 2, b, strlen(b));
         memcpy(out + 8, icon_of(N_CLOCK), 2);
-        const char *c = rec[PR_FIELDS] & PF_CLOCK ? clock_short_by_enum[rec[PR_CLOCK] % CLOCK_ROWS] : "--";
+        /* The clock's bits alone: Music shares the byte (12-07) */
+        const char *c = rec[PR_FIELDS] & PF_CLOCK ? clock_short_by_enum[kb_clock_byte_clock(rec[PR_CLOCK]) % CLOCK_ROWS] : "--";
         memcpy(out + 10, c, strlen(c));
     }
 }
@@ -1432,6 +1467,7 @@ static void row_text(const row_t *x, char *out) {
     const char *label = x->node == N_EFFOPT   ? env_effect_name(x->val)
                       : x->node == N_LTSOPT   ? (x->val ? "On" : "Off")
                       : x->node == N_FOPT     ? font_name[x->val % 3u]   /* the capitals' height; 10-28 */
+                      : x->node == N_MOPT     ? (w ? music_short : music_full)[x->val % MUSIC_ROWS]   /* 12-07 */
                       : x->node == N_PAIRNOW  ? (w ? pair_labels_l : pair_labels)[x->val % 3u]
                       : x->node == N_PSLOT    ? pslot_label(x->val, nm)   /* P5b */
 #ifdef MENU_PROBE
@@ -1448,6 +1484,8 @@ static void row_text(const row_t *x, char *out) {
         value     = w && v == 0u ? "%" : w && v == 3u ? "Icon" : batt_short[v];
     }
     else if (x->node == N_FONT) value = (w ? font_short : font_name)[x->val % 3u];   /* 10-28 */
+    else if (x->node == N_MUSIC) value = (w ? music_short : music_full)[x->val % MUSIC_ROWS];   /* 12-07 */
+    else if (x->node == N_MOPT) value = music_sample(x->val, buf);
     else if (x->node == N_CONN) value = link_names[x->val % 5u];          /* P3 */
     else if (x->node >= N_BT0 && x->node <= N_BT2) value = link_words[x->val % 5u];
     else if (bv_row(x->node) >= 0) value = batt_preview((uint8_t)(bv_row(x->node) + 1), buf);   /* P4 */
@@ -1585,6 +1623,45 @@ static const char *clock_example(uint8_t row, char *buf) {   /* buf: 24 */
     else snprintf(buf, 24, "%02u:%02u", hh, (unsigned)t.minutes);
     return buf;
 }
+/* 12-07, the Music page's samples (plans/MUSIC-DISPLAY-PLAN.md): what the
+ * clock's band shows in each value while a track plays. The readouts' are
+ * fixed (Large's Elapsed the position alone: "Elapsed" and "2:34/3:45" are
+ * 19 of its 15 cells); Title only's is the clock in its format, its hours
+ * and minutes only, no seconds or AM/PM, which don't fit beside the label
+ * ("Title only" and "10:45 PM" are 21 of Small's 20): "13:45", "1:45" in
+ * 12 h, "Dec 7" for the date, nothing when the clock is Off. buf: 24. */
+static const char *music_sample(uint8_t music, char *buf) {
+    static const char *const months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    if (music == PLAYBACK_MUSIC_ELAPSED) return large() ? "2:34" : "2:34/3:45";
+    if (music == PLAYBACK_MUSIC_REMAINING) return "-1:11";
+    if (music != PLAYBACK_MUSIC_TITLE || model_clock == 2u) return "";   /* Off; or the clock Off (DISPLAY_CLOCK_OFF) */
+    env_time_t t;
+    bool       date = model_clock == 3u, twelve = model_clock == 1u || model_clock == 5u;
+    if (!clock_now(&t)) return date ? "--- --" : "--:--";
+    if (date) snprintf(buf, 24, "%s %u", months[(t.month + 11u) % 12u], (unsigned)t.day);
+    else if (twelve) snprintf(buf, 24, "%u:%02u", t.hours % 12u ? t.hours % 12u : 12u, (unsigned)t.minutes);
+    else snprintf(buf, 24, "%02u:%02u", (unsigned)t.hours, (unsigned)t.minutes);
+    return buf;
+}
+/* Title only's row's signature, in clock_sig()'s space, the row field values
+ * the Clock's examples (0-4) don't use: 5 a time (bit 9 set for 12 h, the
+ * minute of the day in the tick), 6 the date (the day in the tick) or, with
+ * bit 9 set, the clock Off (no tick); unset, the row field 7 as the Clock's,
+ * with 5 (a time) or 6 (the date) in its row bits, apart from their 0-4. The
+ * minutes' 7 bits differ from one to the next; a set's jump repaints the row
+ * whole (menu_tick(), as the Clock page's). A tick moves bits 2-8 alone, the
+ * sample in the right half, so l_first() repaints Small's right half. */
+static uint16_t music_title_sig(const row_t *x) {
+    env_time_t t;
+    uint16_t   bits = (uint16_t)((x->bullet ? 2u : 0u) | (x->lit ? 1u : 0u));
+    bool       date = model_clock == 3u, twelve = model_clock == 1u || model_clock == 5u;
+    if (model_clock == 2u) return (uint16_t)(0x2000u | (6u << 10) | 0x200u | bits);
+    if (!clock_now(&t)) return (uint16_t)(0x2000u | (7u << 10) | ((date ? 6u : 5u) << 2) | bits);
+    if (date) return (uint16_t)(0x2000u | (6u << 10) | ((((uint32_t)t.month * 32u + t.day) & 0x7Fu) << 2) | bits);
+    uint32_t tick = (uint32_t)t.hours * 60u + t.minutes;
+    return (uint16_t)(0x2000u | (5u << 10) | (twelve ? 0x200u : 0u) | ((tick & 0x7Fu) << 2) | bits);
+}
 /* An example row's signature: 0x2000 | row << 10 | wide << 9 | tick << 2 |
  * bullet << 1 | lit. The tick (7 bits) is the second of the day for the rows
  * with seconds, the minute for the others, the day for Date; consecutive
@@ -1620,6 +1697,7 @@ static uint16_t row_sig(const row_t *x) {
         return (uint16_t)(0x1000u | (h & 0x0FFCu) | (x->bullet ? 2u : 0u) | (x->lit ? 1u : 0u));
     }
     if (x->kind == RK_ITEM && clk_row(x->node) >= 0 && clk_row(x->node) < 5) return clock_sig(x, (uint8_t)clk_row(x->node));
+    if (x->kind == RK_ITEM && x->node == N_MOPT && x->val == PLAYBACK_MUSIC_TITLE) return music_title_sig(x);   /* 12-07 */
 #ifdef MENU_PROBE
     /* 11-04: the Floor probe's rows, exact, in 0x0400-0x0FFF (no other
      * kind's; never 0): the two ticks rows with bit 11 set, bit 10 which of
@@ -1829,7 +1907,7 @@ static const char *const icon12_code[ICONS12_N] = {
     [ICON12_ABOUT] = MT_I_ABOUT,      [ICON12_EXIT] = MT_I_EXIT,           [ICON12_LOAD] = MT_I_LOAD,
     [ICON12_SAVE] = MT_I_SAVE,        [ICON12_RENAME] = MT_I_RENAME,       [ICON12_DELETE] = MT_I_DELETE,
     [ICON12_SAVED] = MT_CHECK_BOX,    [ICON12_TRYING] = MT_I_WAIT,         [ICON12_FAILED] = MT_I_FAIL,
-    [ICON12_MENU_TITLE] = MT_WRENCH,  [ICON12_FONT] = MT_I_FONT,
+    [ICON12_MENU_TITLE] = MT_WRENCH,  [ICON12_FONT] = MT_I_FONT,         [ICON12_MUSIC] = MT_I_MUSIC,   /* 12-07 */
 };
 static uint8_t icon12_of(uint8_t code) {
     for (uint8_t i = 0; i < ICONS12_N; i++)
@@ -1846,7 +1924,7 @@ static uint8_t title_icon12(void) {
 static uint8_t title_chunks(void) { return title_icon12() != ICON12_NONE ? 3u : 2u; }
 #define TICON_W (1u + 2u * MT_CELL_W_L)   /* 17: the title's 1 px lead and the icon's two cells */
 _Static_assert(TICON_W * (MT_CELL_H_L - 1u) * 2u <= MB_PASS_BYTES, "a title's icon: one piece (510 B)");
-_Static_assert(ICONS12_N == 25 && ICON12_FONT == 24, "the set: 25 icons, Font last");
+_Static_assert(ICONS12_N == 26 && ICON12_FONT == 24 && ICON12_MUSIC == 25, "the set: 26 icons, Music last (12-07)");
 static uint16_t lv_scale(uint16_t c, uint8_t n) {   /* n/3 of each channel, to the nearest */
     uint16_t r = (uint16_t)(((c >> 11) * n + 1u) / 3u), g = (uint16_t)((((c >> 5) & 63u) * n + 1u) / 3u),
              b = (uint16_t)(((c & 31u) * n + 1u) / 3u);
@@ -2299,6 +2377,7 @@ void menu_open(uint32_t now) {
     confirm_page = 0;
     model_power  = env_power_mode();
     model_clock  = env_clock_mode();
+    model_music  = env_music_mode();
     model_link   = env_link();
     model_pf     = env_bt_pair_facts();
     (void)me_take_pending();   /* changes from before the session aren't its targets */
@@ -2319,6 +2398,7 @@ void menu_return_from_diag(uint32_t now) {
     confirm_page = 0;
     model_power  = env_power_mode();
     model_clock  = env_clock_mode();
+    model_music  = env_music_mode();
     model_link   = env_link();
     model_pf     = env_bt_pair_facts();
     (void)me_take_pending();
@@ -2538,6 +2618,7 @@ static menu_result_t activate(uint32_t now) {
         uint8_t i = (uint8_t)(f->cursor - 1u);
         if (f->node == N_POWER) { env_power_set(i); model_power = i; }
         else if (f->node == N_BATT) env_batt_view_set((uint8_t)(i + 1u));   /* P4: row i is view i + 1 */
+        else if (f->node == N_MUSIC) { env_music_set(i); model_music = i; }  /* 12-07: row i is value i */
         else { env_clock_set(clock_enum[i]); model_clock = clock_enum[i]; }
         flash(T_SAVED, now);
         return pop(now);
@@ -2546,7 +2627,8 @@ static menu_result_t activate(uint32_t now) {
         case N_POWER:
         case N_CLOCK:
         case N_BATT:
-            if (node == N_CLOCK) {
+        case N_MUSIC:
+            if (node == N_CLOCK || node == N_MUSIC) {
                 /* About's bytes: read afresh. Its examples repaint whole:
                  * rows a quick re-entry left committed could alias (codex). */
                 pg.clk.have = false;
@@ -2697,6 +2779,7 @@ static menu_result_t activate(uint32_t now) {
             if (st == PROF_OK || st == PROF_OK_EFFECT_SKIPPED) {
                 pv          = pslot;   /* P5e: the live settings are its now: nothing to preview on its row */
                 model_clock = env_clock_mode();   /* the latched model, as a choice's commit sets it */
+                model_music = env_music_mode();   /* 12-07: the record's Music with its clock */
                 prof_outcome(st, T_LOADED, now);
                 return pop(now);
             }
@@ -2739,10 +2822,11 @@ static menu_result_t activate(uint32_t now) {
 /* The latched model, read fresh (Fn+B, Fn+C; P3: the link and the pairing
  * facts). True: it changed. */
 static bool sync_model(void) {
-    uint8_t p = env_power_mode(), c = env_clock_mode(), l = env_link(), f = env_bt_pair_facts();
-    if (p == model_power && c == model_clock && l == model_link && f == model_pf) return false;
+    uint8_t p = env_power_mode(), c = env_clock_mode(), m = env_music_mode(), l = env_link(), f = env_bt_pair_facts();
+    if (p == model_power && c == model_clock && m == model_music && l == model_link && f == model_pf) return false;
     model_power = p;
     model_clock = c;
+    model_music = m;   /* 12-07: Fn+M */
     model_link  = l;
     model_pf    = f;
     return true;
@@ -3044,12 +3128,13 @@ void menu_tick(uint32_t now, uint32_t idle_ms) {
      * outside the scheduler's scans (invalidating from a signature would
      * clear the slot ms_step() is painting): an INVALID row repaints
      * whatever its signature. */
-    if (cur()->node == N_CLOCK) {
+    if (cur()->node == N_CLOCK || cur()->node == N_MUSIC) {   /* 12-07: Music's Title only row reads the same time */
         env_time_t now_t;
         (void)clock_now(&now_t);
         if (pg.clk.st & CK_JUMP) {
             pg.clk.st &= (uint8_t)~CK_JUMP;
-            ms_invalidate_rows(S_ROW0 + 1u, CLOCK_EXAMPLES);
+            if (cur()->node == N_CLOCK) ms_invalidate_rows(S_ROW0 + 1u, CLOCK_EXAMPLES);
+            else ms_invalidate_rows(S_ROW0 + 1u + PLAYBACK_MUSIC_TITLE, 1u);
         }
     }
     /* The Battery page: the readout's class changing (batt_class()) repaints

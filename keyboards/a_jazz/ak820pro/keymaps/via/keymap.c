@@ -42,7 +42,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______,    KC_F1,      KC_F2,      KC_F3,      KC_F4,      KC_F5,      KC_F6,      KC_F7,      KC_F8,      KC_F9,      KC_F10,     KC_F11,     KC_F12,     KC_DEL,     SCR_UP,
         KC_CAPS,    BT1,        BT2,        BT3,        BT24G,      _______,    _______,    KC_PGUP,    KC_UP,      KC_PGDN,    KC_PSCR,    KC_SCRL,    KC_PAUS,    RM_NEXT,    SCR_TOG,
         _______,    _______,    _______,    DBG_PAGE,   _______,    _______,    KC_HOME,    KC_LEFT,    KC_DOWN,    KC_RGHT,    RM_SPDD,    RM_SPDU,    _______,    SCR_DN,
-        _______,    _______,    RM_TOGG,    CLK_MODE,   _______,    PWR_MODE,   KC_END,     _______,    RM_SATD,    RM_SATU,    _______,    _______,    RM_VALU,
+        _______,    _______,    RM_TOGG,    CLK_MODE,   _______,    PWR_MODE,   KC_END,     MUSIC_MODE, RM_SATD,    RM_SATU,    _______,    _______,    RM_VALU,
         _______,    GU_TOGG,    _______,    _______,    _______,    _______,    _______,    RM_HUED,    RM_VALD,    RM_HUEU
     ),
     [MACBASE] = LAYOUT_82_ansi(
@@ -58,7 +58,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______,    KC_F1,      KC_F2,      KC_F3,      KC_F4,      KC_F5,      KC_F6,      KC_F7,      KC_F8,      KC_F9,      KC_F10,     KC_F11,     KC_F12,     KC_DEL,     SCR_UP,
         KC_CAPS,    BT1,        BT2,        BT3,        BT24G,      _______,    _______,    KC_PGUP,    KC_UP,      KC_PGDN,    KC_PSCR,    KC_SCRL,    KC_PAUS,    RM_NEXT,    SCR_TOG,
         _______,    _______,    _______,    DBG_PAGE,   _______,    _______,    LGUI(KC_LEFT),KC_LEFT,    KC_DOWN,    KC_RGHT,    RM_SPDD,    RM_SPDU,    _______,    SCR_DN,
-        _______,    _______,    RM_TOGG,    CLK_MODE,   _______,    PWR_MODE,   LGUI(KC_RGHT),_______,    RM_SATD,    RM_SATU,    _______,    _______,    RM_VALU,
+        _______,    _______,    RM_TOGG,    CLK_MODE,   _______,    PWR_MODE,   LGUI(KC_RGHT),MUSIC_MODE, RM_SATD,    RM_SATU,    _______,    _______,    RM_VALU,
         _______,    _______,    _______,    _______,    _______,    _______,    _______,    RM_HUED,    RM_VALD,    RM_HUEU
     )
 };

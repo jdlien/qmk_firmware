@@ -73,6 +73,11 @@ void    env_clock_set(uint8_t m) {
     display_set_clock_mode(m);
     kb_eeconfig_set_clock_mode(m);
 }
+uint8_t env_music_mode(void) { return display_get_music_mode(); }   /* 12-07: Fn+M's pair */
+void    env_music_set(uint8_t m) {
+    display_set_music_mode(m);
+    kb_eeconfig_set_music_mode(m);
+}
 void env_health_reset(void) {
     health_reset();
     display_debug_refresh();
