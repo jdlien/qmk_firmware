@@ -553,8 +553,7 @@ static uint8_t lcc_set(const lockchan_clock_t *at, int16_t *off) {
     };
     /* A frame closes the rate trim's window, unless the host stepped; the
      * dongle's by the fine rule (RADIO-CLOCK-PLAN revision 3). */
-    uint8_t fine  = at->fine ? RTC_SETF_FRAME_FINE : 0;   /* STEPPED too: the PCF's rule (rtc.c's pcf_keep) */
-    uint8_t flags = at->stepped ? fine : (uint8_t)(RTC_SETF_FRAME | fine);
+    uint8_t flags = at->stepped ? 0 : (uint8_t)(RTC_SETF_FRAME | (at->fine ? RTC_SETF_FRAME_FINE : 0));
     return rtc_set_time_ms(&t, at->ms, flags, 0x7FFF, off);
 }
 

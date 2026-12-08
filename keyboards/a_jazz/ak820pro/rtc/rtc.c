@@ -1323,9 +1323,13 @@ static bool ps_state_idle(void);
 #define RTC_FINE_PCF_KEEP_MS 250
 #define RTC_FINE_PCF_KEEP_S  600u
 static bool pcf_keep(uint8_t flags, bool have_now, int32_t off) {
-    /* Any dongle frame, STEPPED too (the agent's quarantine sends an hour of
-     * them; codex, revision 3's verify): the rule is the size, not the trim. */
-    return (flags & RTC_SETF_FRAME_FINE) && !(flags & RTC_SETF_FORCE_STEP) && have_now && off > -RTC_FINE_PCF_KEEP_MS &&
+    /* A plain dongle frame only: a STEPPED one follows a discontinuity in the
+     * host's clock, which the PCF must take whatever the board's offset (the
+     * board may have drifted onto the new time: codex, revision 3's second
+     * verify). The dongle's agent marks just one frame STEPPED per
+     * discontinuity (RADIO-CLOCK-PLAN R3-4), so that's one write. */
+    const uint8_t fine = RTC_SETF_FRAME | RTC_SETF_FRAME_FINE;
+    return (flags & fine) == fine && !(flags & RTC_SETF_FORCE_STEP) && have_now && off > -RTC_FINE_PCF_KEEP_MS &&
            off < RTC_FINE_PCF_KEEP_MS && pcf_verified && !pcfs.stale && !pcf_pending && ps_state_idle() &&
            !pcf_maybe_stopped && (uint32_t)(rtc_seconds_count - pcf_verified_s) < RTC_FINE_PCF_KEEP_S;
 }
@@ -1826,8 +1830,12 @@ static void pcf_machine_step(void)
             pcf_brk_width_ms = (uint16_t)(w < 0 ? 0 : w > 65535 ? 65535 : w);
             int64_t err  = edge - ps_boundary_ms;              /* + = PCF late */
             pcf_boundary_err_ms = (int16_t)(err > 32767 ? 32767 : err < -32768 ? -32768 : err);
-            if (err >= -RTC_FINE_PCF_PHASE_MS && err <= RTC_FINE_PCF_PHASE_MS && !pcfs.stale) {
-                pcf_verified = true; pcf_verified_s = rtc_seconds_count;   /* R3-5's reference, measured */
+            /* R3-5's reference, measured: the whole bracket, its conservative
+             * ends, inside the tolerance, not only its midpoint (codex,
+             * revision 3's second verify). */
+            if (ps_brk_prev_start - ps_boundary_ms >= -RTC_FINE_PCF_PHASE_MS &&
+                t_after - ps_boundary_ms <= RTC_FINE_PCF_PHASE_MS && !pcfs.stale) {
+                pcf_verified = true; pcf_verified_s = rtc_seconds_count;
             }
             /* Adapt the lead: PCF late -> release earlier next time. */
             int32_t nd = pcf_d_first_ms + (int32_t)(err / 2);

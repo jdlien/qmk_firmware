@@ -136,9 +136,14 @@ static inline uint32_t rtc_frame_trim_fine(uint32_t p, int64_t off_ms, uint32_t 
     /* What's left must clear the same floor, over the window that measured
      * it, or a remainder too small to see authorizes the next trim (codex,
      * revision 3's verify, must-fix 1: -144, -150, then a 65 ms late frame
-     * trimmed 3 counts on 6 ms). */
-    int64_t left_ms = (left < 0 ? -left : left) * (int64_t)interval_s / 1000;
-    *rec = (rtc_ft_rec_t){.ok = left_ms >= RTC_FT_FINE_FLOOR_MS && (left > 0) == (ppm > 0), .ppm = (int32_t)left};
+     * trimmed 3 counts on 6 ms). Exact, before any rounding to ppm (its
+     * second verify: 7.99 ms rounded up past the floor): the window's
+     * offset less what the period's change would have made of it, in ms
+     * times (p + 1). */
+    int64_t left_x = -off_ms * ((int64_t)p + 1) - (np - (int64_t)p) * 1000 * (int64_t)interval_s;
+    int64_t floor_x = (int64_t)RTC_FT_FINE_FLOOR_MS * ((int64_t)p + 1);
+    bool    clears  = left_x >= floor_x || left_x <= -floor_x;
+    *rec = (rtc_ft_rec_t){.ok = clears && (left_x > 0) == (ppm > 0), .ppm = (int32_t)left};
     return (uint32_t)np;
 }
 
