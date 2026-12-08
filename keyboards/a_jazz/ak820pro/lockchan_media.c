@@ -117,7 +117,7 @@ bool lockchan_clock_advance(const lockchan_clock_t *c, uint32_t elapsed_ms, lock
         .yy = (uint8_t)(y - 2000), .mo = m, .dd = d,
         .wd = (uint8_t)((c->wd + carry) % 7),
         .hh = (uint8_t)(tod / 3600000), .mi = (uint8_t)(tod / 60000 % 60), .ss = (uint8_t)(tod / 1000 % 60),
-        .ms = (uint16_t)(tod % 1000), .stepped = c->stepped,
+        .ms = (uint16_t)(tod % 1000), .stepped = c->stepped, .fine = c->fine,
     };
     return true;
 }
@@ -147,19 +147,30 @@ static bool clock_try(lockchan_clock_state_t *s, uint32_t now, const lockchan_cl
     return true;
 }
 
-void lockchan_clock_commit(lockchan_clock_state_t *s, const lockchan_frame_t *f, uint32_t now,
-                           const lockchan_clock_hooks_t *h) {
+static void clock_commit(lockchan_clock_state_t *s, const lockchan_frame_t *f, uint32_t now,
+                         const lockchan_clock_hooks_t *h, bool fine) {
     lockchan_clock_t c;
     if (!lockchan_clock_parse(f, &c)) {
         s->rejected++;
         return;
     }
+    c.fine = fine;
     if (s->pending) s->dropped++;   /* the newer frame's time replaces it */
     s->t         = c;
     s->anchor_ms = f->anchor_ms;
     s->commit_ms = f->commit_ms;
     s->pending   = !clock_try(s, now, h);
     if (s->pending) s->retried++;
+}
+
+void lockchan_clock_commit(lockchan_clock_state_t *s, const lockchan_frame_t *f, uint32_t now,
+                           const lockchan_clock_hooks_t *h) {
+    clock_commit(s, f, now, h, false);
+}
+
+void lockchan_clock_commit_fine(lockchan_clock_state_t *s, const lockchan_frame_t *f, uint32_t now,
+                                const lockchan_clock_hooks_t *h) {
+    clock_commit(s, f, now, h, true);
 }
 
 void lockchan_clock_poll(lockchan_clock_state_t *s, uint32_t now, const lockchan_clock_hooks_t *h) {

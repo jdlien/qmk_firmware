@@ -68,6 +68,7 @@ typedef struct {
     uint8_t  yy, mo, dd, wd, hh, mi, ss;
     uint16_t ms;
     bool     stepped;   /* LOCKCHAN_CLOCK_F_STEPPED */
+    bool     fine;      /* the dongle's (raw81): the board's own mark, never the body's (RADIO-CLOCK-PLAN revision 3, R3-1) */
 } lockchan_clock_t;
 #define LOCKCHAN_CLOCK_F_STEPPED 0x01
 
@@ -114,6 +115,10 @@ typedef struct {
 #define LOCKCHAN_CLOCK_STATE_INIT {.status = 0xFF}
 void lockchan_clock_commit(lockchan_clock_state_t *s, const lockchan_frame_t *f, uint32_t now,
                            const lockchan_clock_hooks_t *h);
+/* The same for the dongle's frame: marked fine, the mark kept through a
+ * retry (R3-1). */
+void lockchan_clock_commit_fine(lockchan_clock_state_t *s, const lockchan_frame_t *f, uint32_t now,
+                                const lockchan_clock_hooks_t *h);
 void lockchan_clock_poll(lockchan_clock_state_t *s, uint32_t now, const lockchan_clock_hooks_t *h);
 void lockchan_clock_drop(lockchan_clock_state_t *s);
 

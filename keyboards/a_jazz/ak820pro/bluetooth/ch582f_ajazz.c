@@ -551,8 +551,10 @@ static uint8_t lcc_set(const lockchan_clock_t *at, int16_t *off) {
         .year = (uint16_t)(2000 + at->yy), .month = at->mo, .day = at->dd, .weekday = at->wd,
         .hours = at->hh, .minutes = at->mi, .seconds = at->ss,
     };
-    /* A frame closes the rate trim's window, unless the host stepped. */
-    return rtc_set_time_ms(&t, at->ms, at->stepped ? 0 : RTC_SETF_FRAME, 0x7FFF, off);
+    /* A frame closes the rate trim's window, unless the host stepped; the
+     * dongle's by the fine rule (RADIO-CLOCK-PLAN revision 3). */
+    uint8_t flags = at->stepped ? 0 : (uint8_t)(RTC_SETF_FRAME | (at->fine ? RTC_SETF_FRAME_FINE : 0));
+    return rtc_set_time_ms(&t, at->ms, flags, 0x7FFF, off);
 }
 
 static const lockchan_clock_hooks_t lcc_hooks = {lcc_owned_elsewhere, lcc_set};
@@ -1094,7 +1096,7 @@ static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms, uint32_t gap) {
     lockchan_frame_t f = {.type = LOCKCHAN_TYPE_CLOCK, .len = LOCKCHAN_CLOCK_LEN, .anchor_ms = rx_ms, .commit_ms = rx_ms};
     memcpy(f.payload, &buf[RAW81_CLOCK_BODY], LOCKCHAN_CLOCK_LEN);
     const uint16_t applied = lcc.applied, refused = lcc.refused, rejected = lcc.rejected;
-    lockchan_clock_commit(&lcc, &f, now, &lcc_hooks);
+    lockchan_clock_commit_fine(&lcc, &f, now, &lcc_hooks);
     /* This commit's own outcome (F3), rejected first: an invalid body leaves
      * an older pending frame in place (codex, revision 1's review, 6). */
     if (lcc.rejected != rejected) {
@@ -1103,13 +1105,18 @@ static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms, uint32_t gap) {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_APPLIED;
         memcpy(&buf[RAW81_CLOCK_RESULT + 1], &lcc.off, 2);
         buf[RAW81_CLOCK_RESULT + 3] = lcc.status;
+        /* The frame trims since boot, after this set: the host's log marks
+         * the acquisition's first (RADIO-CLOCK-PLAN revision 3; codex). */
+        uint16_t ft[2];
+        rtc_frame_trim_stats(&ft[0], &ft[1]);
+        memcpy(&buf[RAW81_CLOCK_RESULT + 4], &ft[0], 2);
     } else if (lcc.refused != refused) {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_REFUSED;
     } else {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_PENDING;
     }
 }
-_Static_assert(RAW81_CLOCK_BODY + LOCKCHAN_CLOCK_LEN <= RAW81_INNER && RAW81_CLOCK_RESULT + 4 <= RAW81_PAYLOAD,
+_Static_assert(RAW81_CLOCK_BODY + LOCKCHAN_CLOCK_LEN <= RAW81_INNER && RAW81_CLOCK_RESULT + 6 <= RAW81_PAYLOAD,
                "the clock body fits the inner, its result the reply");
 
 /* At most one a pass, never nested (R2-2); the reply never leaves over USB

@@ -140,7 +140,8 @@ bool raw81_allowed(const uint8_t *inner);
  * clock with the frame's arrival as its anchor; raw HID's RTC handler never
  * sees it. Its reply keeps the inner and adds, from RAW81_CLOCK_RESULT: the
  * result (RAW81_CLOCK_*), the offset before the set (s16 LE, target minus
- * board, ms) and the RTC_SET_* status, those two when applied. */
+ * board, ms), the RTC_SET_* status and the frame trims since boot (u16 LE,
+ * RADIO-CLOCK-PLAN revision 3), those three when applied. */
 #define RAW81_CLOCK_CHANNEL 0x10u
 #define RAW81_CLOCK_CMD     0x04u
 #define RAW81_CLOCK_BODY    3u
