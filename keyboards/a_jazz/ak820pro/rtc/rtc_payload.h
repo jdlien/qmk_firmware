@@ -119,8 +119,10 @@ static inline uint32_t rtc_frame_trim_fine(uint32_t p, int64_t off_ms, uint32_t 
     int32_t ppm = -off * 1000 / (int32_t)interval_s;
     *rec = (rtc_ft_rec_t){.ok = true, .ppm = ppm};
     if (!prev.ok || prev.ppm == 0 || (prev.ppm > 0) != (ppm > 0)) return p;
-    int32_t mag = ppm < 0 ? -ppm : ppm, mag_prev = prev.ppm < 0 ? -prev.ppm : prev.ppm;
-    int32_t use = mag <= mag_prev ? ppm : prev.ppm;   /* the smaller rate, its sign shared */
+    /* The smaller rate, its sign shared: the lesser of two positives, the
+     * greater of two negatives. No negation, so any record is safe (codex,
+     * revision 3's fourth verify: INT32_MIN). */
+    int32_t use = ppm > 0 ? (ppm < prev.ppm ? ppm : prev.ppm) : (ppm > prev.ppm ? ppm : prev.ppm);
     /* Past the cap, two agreeing windows are a rate, not a host's step (one
      * window alone never trims): followed at RTC_FT_MAX_PPM a trim, so a
      * seed far off (a fresh flash's, never on USB) still comes into range
