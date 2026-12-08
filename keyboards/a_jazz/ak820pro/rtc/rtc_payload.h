@@ -98,8 +98,12 @@ typedef struct {
  *   revision 3's review).
  * Returns the new period, or `p`, clamped to 28000..40000; *rec is this
  * window's measure less what this trim took. Pure, for the host tests. */
-#define RTC_FT_FINE_MIN_S     45u
-#define RTC_FT_FINE_FLOOR_MS  8
+#define RTC_FT_FINE_MIN_S      45u
+#define RTC_FT_FINE_FLOOR_MS   8
+/* Past this no window here is a rate (the cap is 10,000 ppm: 36 s in the
+ * longest window); it keeps the fine rule in 32 bits but for one product,
+ * which the dev image's last few hundred bytes need: -off * 1000 < 2^31. */
+#define RTC_FT_FINE_MAX_OFF_MS 2000000
 static inline uint32_t rtc_frame_trim_fine(uint32_t p, int64_t off_ms, uint32_t interval_s, rtc_ft_rec_t prev,
                                            rtc_ft_rec_t *rec) {
     *rec = (rtc_ft_rec_t){0};
@@ -109,41 +113,41 @@ static inline uint32_t rtc_frame_trim_fine(uint32_t p, int64_t off_ms, uint32_t 
     if (p < 28000u) return 28000u;
     if (p > 40000u) return 40000u;
     if (interval_s < RTC_FT_FINE_MIN_S || interval_s > RTC_FT_MAX_S) return p;
-    if (off_ms > 36000000 || off_ms < -36000000) return p;
-    if (off_ms < RTC_FT_FINE_FLOOR_MS && off_ms > -RTC_FT_FINE_FLOOR_MS) return p;
-    int64_t ppm = -off_ms * 1000 / (int64_t)interval_s;   /* |ppm| < 8e8: inside int32 */
-    *rec = (rtc_ft_rec_t){.ok = true, .ppm = (int32_t)ppm};
+    if (off_ms > RTC_FT_FINE_MAX_OFF_MS || off_ms < -RTC_FT_FINE_MAX_OFF_MS) return p;
+    int32_t off = (int32_t)off_ms;
+    if (off < RTC_FT_FINE_FLOOR_MS && off > -RTC_FT_FINE_FLOOR_MS) return p;
+    int32_t ppm = -off * 1000 / (int32_t)interval_s;
+    *rec = (rtc_ft_rec_t){.ok = true, .ppm = ppm};
     if (!prev.ok || prev.ppm == 0 || (prev.ppm > 0) != (ppm > 0)) return p;
-    int64_t mag = ppm < 0 ? -ppm : ppm, mag_prev = prev.ppm < 0 ? -(int64_t)prev.ppm : prev.ppm;
-    int64_t use = mag <= mag_prev ? ppm : prev.ppm;   /* the smaller rate, its sign shared */
+    int32_t mag = ppm < 0 ? -ppm : ppm, mag_prev = prev.ppm < 0 ? -prev.ppm : prev.ppm;
+    int32_t use = mag <= mag_prev ? ppm : prev.ppm;   /* the smaller rate, its sign shared */
     /* Past the cap, two agreeing windows are a rate, not a host's step (one
      * window alone never trims): followed at RTC_FT_MAX_PPM a trim, so a
      * seed far off (a fresh flash's, never on USB) still comes into range
      * (codex, revision 3's review, must-fix 4). */
     if (use > RTC_FT_MAX_PPM) use = RTC_FT_MAX_PPM;
     if (use < -RTC_FT_MAX_PPM) use = -RTC_FT_MAX_PPM;
-    int64_t delta = ((int64_t)p + 1) * use / 1000000;
+    int32_t delta = (int32_t)(p + 1u) * use / 1000000;   /* |use| <= 10,000: under 2^31 */
     if (delta == 0) return p;
-    int64_t np = (int64_t)p + delta;
+    int32_t np = (int32_t)p + delta;
     if (np < 28000) np = 28000;
     if (np > 40000) np = 40000;
     /* The next window agrees with what this trim left, not with what it
      * corrected: a settled clock's record is near zero, so one late frame
      * after a large correction finds nothing to agree with (codex,
-     * revision 3's review). The period's own change, so the clamp counts. */
-    int64_t done = (np - (int64_t)p) * 1000000 / ((int64_t)p + 1);
-    int64_t left = ppm - done;
-    /* What's left must clear the same floor, over the window that measured
-     * it, or a remainder too small to see authorizes the next trim (codex,
-     * revision 3's verify, must-fix 1: -144, -150, then a 65 ms late frame
-     * trimmed 3 counts on 6 ms). Exact, before any rounding to ppm (its
-     * second verify: 7.99 ms rounded up past the floor): the window's
-     * offset less what the period's change would have made of it, in ms
+     * revision 3's review). The period's own change, so the clamp counts;
+     * |np - p| <= 401 keeps the product in 32 bits. What's left must also
+     * clear the floor, over the window that measured it, or a remainder too
+     * small to see authorizes the next trim (its verify: -144, -150, then a
+     * 65 ms late frame trimmed 3 counts on 6 ms), checked exactly before any
+     * rounding to ppm (its second verify: 7.99 ms rounded past the floor):
+     * the offset less what the period's change would have made of it, in ms
      * times (p + 1). */
-    int64_t left_x = -off_ms * ((int64_t)p + 1) - (np - (int64_t)p) * 1000 * (int64_t)interval_s;
-    int64_t floor_x = (int64_t)RTC_FT_FINE_FLOOR_MS * ((int64_t)p + 1);
+    int32_t done   = (np - (int32_t)p) * 1000000 / (int32_t)(p + 1u);
+    int64_t left_x = -(int64_t)off * (int64_t)(p + 1u) - (int64_t)((np - (int32_t)p) * 1000) * (int64_t)interval_s;
+    int64_t floor_x = (int64_t)RTC_FT_FINE_FLOOR_MS * (int64_t)(p + 1u);
     bool    clears  = left_x >= floor_x || left_x <= -floor_x;
-    *rec = (rtc_ft_rec_t){.ok = clears && (left_x > 0) == (ppm > 0), .ppm = (int32_t)left};
+    *rec = (rtc_ft_rec_t){.ok = clears && (left_x > 0) == (ppm > 0), .ppm = ppm - done};
     return (uint32_t)np;
 }
 
