@@ -491,7 +491,7 @@ static bool       pb_repaint = false;
  * text are kept in every value, so a change shows the song at once. */
 static uint8_t    music_mode = PLAYBACK_MUSIC_ELAPSED;
 /* The band is the readout's: what draw_clock() and the wake's check decide
- * by. A start, stop or expiry under Title only or Off moves no owner, so it
+ * by. A start, stop or expiry under Music+clock or Off moves no owner, so it
  * clears nothing (the owner change's whole-band clear). */
 static bool pb_owns(void) {
     return playback_owns_band(pb.active, music_mode);
@@ -1214,7 +1214,7 @@ void draw_clock(void) {
     }
     /* A deep sleep's repaint hold reads it: the clock's own paint only, so a
      * readout painted during the wake that then hands the band back (its end,
-     * or Fn+M to Title only or Off) leaves the hold waiting for the clock
+     * or Fn+M to Music+clock or Off) leaves the hold waiting for the clock
      * (codex, the Music plan's review of the code, 4). */
     clock_gen_painted = rtc_clock_generation();
     bool cleared = clock_force_repaint;
@@ -3585,7 +3585,7 @@ uint8_t display_get_music_mode(void) {
 }
 
 uint8_t display_music_mode_next(uint8_t music) {
-    return (uint8_t)((music + 1u) % PLAYBACK_MUSIC_MODES);   /* the page's order: Elapsed, Remaining, Title only, Off */
+    return (uint8_t)((music + 1u) % PLAYBACK_MUSIC_MODES);   /* the page's order: Elapsed, Remaining, Music+clock, Off */
 }
 
 
@@ -3714,7 +3714,7 @@ static void wake_paint_step(void) {
 bool display_wake_repainted(void) {
     if (!OWNER_IS(PANEL_DASH)) return !lcd_blit_busy();
     /* A repaint of the band still pending (the readout handing it back: its
-     * end, or Fn+M to Title only or Off; a format change) holds it, whoever
+     * end, or Fn+M to Music+clock or Off; a format change) holds it, whoever
      * owns the band and whatever the format: the generation can match from a
      * paint the readout has since covered, or from before the sleep, and with
      * the clock Off the band still owes the clear of the readout's digits

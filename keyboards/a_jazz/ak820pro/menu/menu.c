@@ -188,6 +188,8 @@ static int8_t clk_row(uint8_t node) {
 }
 static const char *clock_example(uint8_t row, char *buf);   /* by row_sig(), below */
 static const char *music_sample(uint8_t music, char *buf);  /* 12-07: the Music page's right column, below */
+typedef struct row_s row_t;
+static void music_note(const row_t *x, char *out);          /* 12-07: the Music page's preview, below */
 /* P4: the battery readout, by its row (0 percent, 1 hours, 2 both: JD,
  * 10-26; 3 the icon alone: JD, 10-27), and the top level's value (Large's:
  * "%" and "Icon"). A row is its view less one (BATT_VIEW_*). */
@@ -200,13 +202,27 @@ static int8_t bv_row(uint8_t node) {
     return node == N_BV2 ? 2 : node == N_BV3 ? 3 : -1;
 }
 /* 12-07, the Music setting (plans/MUSIC-DISPLAY-PLAN.md): its options by
- * value (PLAYBACK_MUSIC_*), the top level's value and the page's names; in
- * Large (15 columns) the short ones. Each option's sample is what the clock's
- * band shows in it: fixed for the readouts, the clock for Title only
- * (music_sample()). */
+ * value (PLAYBACK_MUSIC_*), the page's names in both faces, and the top
+ * level's value (Large's room for it 7 cells: the short ones). In Small each
+ * option ends in what the clock's band shows in it (music_sample()): fixed for
+ * the readouts, the clock for Music+clock. Large has no room for that beside
+ * the names, and the preview under the options shows it in both. */
 #define MUSIC_ROWS PLAYBACK_MUSIC_MODES
-static const char *const music_full[MUSIC_ROWS]  = {"Elapsed", "Remaining", "Title only", "Off"};
-static const char *const music_short[MUSIC_ROWS] = {"Elapsed", "Remain", "Title", "Off"};
+static const char *const music_full[MUSIC_ROWS]  = {"Elapsed", "Remaining", "Music+clock", "Off"};
+static const char *const music_short[MUSIC_ROWS] = {"Elapsed", "Remain", "Clock", "Off"};
+/* The preview: under the options, a grey rule and the dashboard's song and
+ * band as the value under the cursor would show them (on Back, the saved
+ * one's), from row 5 to the last: Small's three lines (the play icon and the
+ * artist, the title, the band), Large's two (the play icon and the title, the
+ * band). Off leaves the song's lines empty. The band is in the bold face, set
+ * apart from the song as the dashboard's clock is: the readouts' fixed times,
+ * or the clock as its format shows it, live, so Music+clock and Off read as
+ * the clock and not as a play time (music_note()). Not selectable. */
+#define MUSIC_NOTE_ROW0 5u
+_Static_assert(1u + MUSIC_ROWS == MUSIC_NOTE_ROW0 && MUSIC_NOTE_ROW0 + 3u == ROWS_S && MUSIC_NOTE_ROW0 + 2u == ROWS_L,
+               "the preview under Back and the four options, to the last row");
+#define MENU_PLAY 0x07E0u   /* the play icon's green, the dashboard's (display.c's COL_ICON_PLAY) */
+static bool music_band_line(uint8_t line) { return line == (large() ? 1u : 2u); }
 /* Battery's note under the choice: from row 5 in both faces, under Icon
  * only's row 4, a grey rule over its first line in place of the gap (JD,
  * 10-27); Small's three lines, Large's two. */
@@ -1044,7 +1060,7 @@ static void pv_show(uint8_t slot) {
 #define BITS_MAX 64
 
 /* A row's content: what the slot shows, for its signature and its painter. */
-typedef struct { uint8_t kind; uint8_t node; uint8_t val; bool bullet, lit; uint8_t line; } row_t;
+struct row_s { uint8_t kind; uint8_t node; uint8_t val; bool bullet, lit; uint8_t line; };
 enum { RK_BLANK = 0, RK_ITEM, RK_TEXT, RK_ABOUT, RK_VALUE, RK_NOTE,   /* RK_NOTE: P4's note under Battery */
        RK_PNOTE,                                                      /* P5b: a slot's summary, node the slot's */
        RK_MORE };                                                     /* P1d: More info's, its line in line */
@@ -1134,6 +1150,13 @@ static row_t row_at(uint8_t r) {
         x.kind = RK_NOTE;
         x.node = N_BATT;
         x.line = (uint8_t)(r - BATT_NOTE_ROW0);
+        return x;
+    }
+    if (f->node == N_MUSIC && r >= MUSIC_NOTE_ROW0 && r < ROWS) {   /* 12-07: the preview; not selectable */
+        x.kind = RK_NOTE;
+        x.node = N_MUSIC;
+        x.line = (uint8_t)(r - MUSIC_NOTE_ROW0);
+        x.val  = (uint8_t)((f->cursor ? f->cursor - 1u : model_music) % MUSIC_ROWS);   /* the cursor's value; Back's, the saved */
         return x;
     }
     if (f->node == N_FONT && r >= nr && r < nr + 2u) {   /* 10-28: what the setting changes, as Battery's note */
@@ -1433,6 +1456,10 @@ static void row_text(const row_t *x, char *out) {
         memcpy(out, buf, n > N ? N : n);
         return;
     }
+    if (x->kind == RK_NOTE && x->node == N_MUSIC) {   /* 12-07 */
+        music_note(x, out);
+        return;
+    }
     if (x->kind == RK_NOTE) {
         if (x->node == N_FONT) snprintf(buf, sizeof buf, "%s", font_note[large() ? 1 : 0][x->line & 1u]);
         else batt_note(x->line, buf, sizeof buf);
@@ -1467,7 +1494,7 @@ static void row_text(const row_t *x, char *out) {
     const char *label = x->node == N_EFFOPT   ? env_effect_name(x->val)
                       : x->node == N_LTSOPT   ? (x->val ? "On" : "Off")
                       : x->node == N_FOPT     ? font_name[x->val % 3u]   /* the capitals' height; 10-28 */
-                      : x->node == N_MOPT     ? (w ? music_short : music_full)[x->val % MUSIC_ROWS]   /* 12-07 */
+                      : x->node == N_MOPT     ? music_full[x->val % MUSIC_ROWS]   /* 12-07: both faces */
                       : x->node == N_PAIRNOW  ? (w ? pair_labels_l : pair_labels)[x->val % 3u]
                       : x->node == N_PSLOT    ? pslot_label(x->val, nm)   /* P5b */
 #ifdef MENU_PROBE
@@ -1485,7 +1512,7 @@ static void row_text(const row_t *x, char *out) {
     }
     else if (x->node == N_FONT) value = (w ? font_short : font_name)[x->val % 3u];   /* 10-28 */
     else if (x->node == N_MUSIC) value = (w ? music_short : music_full)[x->val % MUSIC_ROWS];   /* 12-07 */
-    else if (x->node == N_MOPT) value = music_sample(x->val, buf);
+    else if (x->node == N_MOPT) value = w ? "" : music_sample(x->val, buf);   /* Large: the preview's alone */
     else if (x->node == N_CONN) value = link_names[x->val % 5u];          /* P3 */
     else if (x->node >= N_BT0 && x->node <= N_BT2) value = link_words[x->val % 5u];
     else if (bv_row(x->node) >= 0) value = batt_preview((uint8_t)(bv_row(x->node) + 1), buf);   /* P4 */
@@ -1603,7 +1630,7 @@ static bool clock_now(env_time_t *t) {
 }
 /* The Clock's examples (10-25): the format each row's mode shows, at the
  * RTC's time now. */
-static const char *clock_example(uint8_t row, char *buf) {   /* buf: 24 */
+__attribute__((noinline)) static const char *clock_example(uint8_t row, char *buf) {   /* buf: 24 */
     static const char *const months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     env_time_t t;
@@ -1623,19 +1650,18 @@ static const char *clock_example(uint8_t row, char *buf) {   /* buf: 24 */
     else snprintf(buf, 24, "%02u:%02u", hh, (unsigned)t.minutes);
     return buf;
 }
-/* 12-07, the Music page's samples (plans/MUSIC-DISPLAY-PLAN.md): what the
- * clock's band shows in each value while a track plays. The readouts' are
- * fixed (Large's Elapsed the position alone: "Elapsed" and "2:34/3:45" are
- * 19 of its 15 cells); Title only's is the clock in its format, its hours
+/* 12-07, the Music page's samples in Small (plans/MUSIC-DISPLAY-PLAN.md):
+ * what the clock's band shows in each value while a track plays. The
+ * readouts' are fixed; Music+clock's is the clock in its format, its hours
  * and minutes only, no seconds or AM/PM, which don't fit beside the label
- * ("Title only" and "10:45 PM" are 21 of Small's 20): "13:45", "1:45" in
+ * ("Music+clock" and "10:45 PM" are 22 of the 20 cells): "13:45", "1:45" in
  * 12 h, "Dec 7" for the date, nothing when the clock is Off. buf: 24. */
 static const char *music_sample(uint8_t music, char *buf) {
     static const char *const months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    if (music == PLAYBACK_MUSIC_ELAPSED) return large() ? "2:34" : "2:34/3:45";
+    if (music == PLAYBACK_MUSIC_ELAPSED) return "2:34/3:45";
     if (music == PLAYBACK_MUSIC_REMAINING) return "-1:11";
-    if (music != PLAYBACK_MUSIC_TITLE || model_clock == 2u) return "";   /* Off; or the clock Off (DISPLAY_CLOCK_OFF) */
+    if (music != PLAYBACK_MUSIC_CLOCK || model_clock == 2u) return "";   /* Off; or the clock Off (DISPLAY_CLOCK_OFF) */
     env_time_t t;
     bool       date = model_clock == 3u, twelve = model_clock == 1u || model_clock == 5u;
     if (!clock_now(&t)) return date ? "--- --" : "--:--";
@@ -1644,7 +1670,7 @@ static const char *music_sample(uint8_t music, char *buf) {
     else snprintf(buf, 24, "%02u:%02u", (unsigned)t.hours, (unsigned)t.minutes);
     return buf;
 }
-/* Title only's row's signature, in clock_sig()'s space, the row field values
+/* Music+clock's row's signature in Small, in clock_sig()'s space, the row field values
  * the Clock's examples (0-4) don't use: 5 a time (bit 9 set for 12 h, the
  * minute of the day in the tick), 6 the date (the day in the tick) or, with
  * bit 9 set, the clock Off (no tick); unset, the row field 7 as the Clock's,
@@ -1652,7 +1678,7 @@ static const char *music_sample(uint8_t music, char *buf) {
  * minutes' 7 bits differ from one to the next; a set's jump repaints the row
  * whole (menu_tick(), as the Clock page's). A tick moves bits 2-8 alone, the
  * sample in the right half, so l_first() repaints Small's right half. */
-static uint16_t music_title_sig(const row_t *x) {
+static uint16_t music_clock_sig(const row_t *x) {
     env_time_t t;
     uint16_t   bits = (uint16_t)((x->bullet ? 2u : 0u) | (x->lit ? 1u : 0u));
     bool       date = model_clock == 3u, twelve = model_clock == 1u || model_clock == 5u;
@@ -1682,12 +1708,77 @@ static uint16_t clock_sig(const row_t *x, uint8_t row) {
     return (uint16_t)(0x2000u | ((uint16_t)row << 10) | (wide ? 0x200u : 0u) | ((tick & 0x7Fu) << 2) | bits);
 }
 
+/* The row of the Clock page for a clock format (clock_enum[]'s inverse), or
+ * -1 for none. */
+static int8_t clock_row_of(uint8_t mode) {
+    for (uint8_t r = 0; r < CLOCK_ROWS; r++)
+        if (clock_enum[r] == mode) return (int8_t)r;
+    return -1;
+}
+/* The preview's band: the readouts' fixed times; the clock as its format
+ * shows it on the dashboard (clock_example(): seconds, AM/PM, the date with
+ * its year); nothing when the clock is Off. buf: 24. */
+static const char *music_band(uint8_t music, char *buf) {
+    if (music == PLAYBACK_MUSIC_ELAPSED) return "2:34/3:45";
+    if (music == PLAYBACK_MUSIC_REMAINING) return "-1:11";
+    int8_t row = clock_row_of(model_clock);
+    return row >= 0 && row < 5 ? clock_example((uint8_t)row, buf) : "";
+}
+/* A preview line's cells (out: COLS cells of spaces). The band's are the
+ * bold face's 15, centred (l_paint() draws them in it); the play icon's
+ * cells 0-1 stay spaces, painted by l_paint() as the dashboard's triangle.
+ * noinline, as music_note_sig() and clock_example(): one copy each, not
+ * one inlined into each painter and signature (80 B of the dev image's
+ * margin to the settings store, build.sh's check). */
+__attribute__((noinline)) static void music_note(const row_t *x, char *out) {
+    char        buf[24];
+    const char *t  = "";
+    size_t      at = 0;
+    if (music_band_line(x->line)) {
+        t  = music_band(x->val, buf);
+        at = strlen(t) < COLS_L ? (COLS_L - strlen(t)) / 2u : 0u;
+    } else if (x->val == PLAYBACK_MUSIC_OFF) return;   /* Off: no song */
+    else if (x->line == 0u) {
+        t  = large() ? "Song title" : "Artist name";
+        at = 2;
+    } else t = "Song title";
+    size_t n = strlen(t);
+    if (n > COLS_L - at) n = COLS_L - at;
+    memcpy(out + at, t, n);
+}
+/* A preview line's signature, in 0xD000-0xDFFF (no other kind's), bit 0
+ * clear (no line is lit): a song's line 0xD000 | line << 10 | its song shown
+ * << 1; the band 0xD800 | its 10 bits << 1, the format's row << 7 and its
+ * 7-bit tick (clock_sig()'s: consecutive ticks differ), or 6 << 7 and a
+ * fixed kind (Elapsed 0, Remaining 1, the clock Off 2, unset 8 + the row).
+ * A set whose tick aliases is menu_tick()'s jump, as the Clock page's. */
+__attribute__((noinline)) static uint16_t music_note_sig(const row_t *x) {
+    if (!music_band_line(x->line))
+        return (uint16_t)(0xD000u | ((uint16_t)(x->line & 1u) << 10) | (x->val != PLAYBACK_MUSIC_OFF ? 2u : 0u));
+    env_time_t t;
+    int8_t     row = clock_row_of(model_clock);
+    uint16_t   c;
+    if (x->val == PLAYBACK_MUSIC_ELAPSED) c = 6u << 7;
+    else if (x->val == PLAYBACK_MUSIC_REMAINING) c = (6u << 7) | 1u;
+    else if (row < 0 || row >= 5) c = (6u << 7) | 2u;
+    else if (!clock_now(&t)) c = (uint16_t)((6u << 7) | (8u + (uint16_t)row));
+    else {
+        uint8_t  mode = clock_enum[row];
+        uint32_t tick = row == 4 ? (uint32_t)t.month * 32u + t.day
+                      : mode == 0u || mode == 1u ? (uint32_t)t.hours * 3600u + t.minutes * 60u + t.seconds
+                                                 : (uint32_t)t.hours * 60u + t.minutes;
+        c = (uint16_t)(((uint16_t)row << 7) | (tick & 0x7Fu));
+    }
+    return (uint16_t)(0xD800u | (c << 1));
+}
+
 static uint16_t row_sig(const row_t *x) {
     /* P4: live text (the Battery choice's previews and note): a hash of
      * what the row shows, keyed by its inputs (batt_key(), no formatting:
      * the text cost 19 ms passes on the board), in 0x1000-0x1FFF (no other
      * kind's), with the bullet and the lit bit as RK_ITEM's. A collision only
      * delays a repaint to the text's next change. */
+    if (x->kind == RK_NOTE && x->node == N_MUSIC) return music_note_sig(x);   /* 12-07: the Music page's preview */
     if (x->kind == RK_NOTE && x->node == N_FONT)   /* 10-28: fixed text; the face's change re-lays out the page */
         return (uint16_t)((2u << 14) | (7u << 11) | ((uint16_t)(x->line & 1u) << 5));
     if (x->kind == RK_NOTE || (x->kind == RK_ITEM && bv_row(x->node) >= 0)) {
@@ -1697,7 +1788,8 @@ static uint16_t row_sig(const row_t *x) {
         return (uint16_t)(0x1000u | (h & 0x0FFCu) | (x->bullet ? 2u : 0u) | (x->lit ? 1u : 0u));
     }
     if (x->kind == RK_ITEM && clk_row(x->node) >= 0 && clk_row(x->node) < 5) return clock_sig(x, (uint8_t)clk_row(x->node));
-    if (x->kind == RK_ITEM && x->node == N_MOPT && x->val == PLAYBACK_MUSIC_TITLE) return music_title_sig(x);   /* 12-07 */
+    if (x->kind == RK_ITEM && x->node == N_MOPT && x->val == PLAYBACK_MUSIC_CLOCK && !large())   /* 12-07: Small's sample */
+        return music_clock_sig(x);
 #ifdef MENU_PROBE
     /* 11-04: the Floor probe's rows, exact, in 0x0400-0x0FFF (no other
      * kind's; never 0): the two ticks rows with bit 11 set, bit 10 which of
@@ -1774,6 +1866,8 @@ static bool    is_row(uint8_t s) { return s >= S_ROW0; }
  * icon is its node's, the state its val, the saved option or current slot its
  * bullet, the lit tint its lit bit). */
 static uint16_t row_icon_colour(const row_t *x) {
+    if (x->kind == RK_NOTE && x->node == N_MUSIC)   /* 12-07: the preview's play icon, beside a song */
+        return x->line == 0u && x->val != PLAYBACK_MUSIC_OFF ? MENU_PLAY : 0u;
     if (x->kind != RK_ITEM && x->kind != RK_VALUE) return 0u;
     /* JD, 10-25: white "so they pop"; on the selected row a whiter yellow than
      * its text ("feels weird when they don't change at all") */
@@ -1798,8 +1892,12 @@ static bool row_split(uint8_t s) {
 static uint32_t batt_key(const row_t *x);
 static bool     row_ruled(const row_t *x) {
     if (x->line != 0u) return false;
-    return x->kind == RK_PNOTE || (x->kind == RK_NOTE && x->node == N_BATT && batt_key(x) != 0u);
+    return x->kind == RK_PNOTE || (x->kind == RK_NOTE && x->node == N_BATT && batt_key(x) != 0u) ||
+           (x->kind == RK_NOTE && x->node == N_MUSIC);   /* 12-07: the Music page's preview, always */
 }
+/* The rule's chunk: after the text's halves (RULE_CHUNK), and after a split
+ * row's icon too (12-07: the Music preview's first line has both). */
+static uint8_t rule_chunk(const row_t *x) { return row_icon_colour(x) != 0u ? RULE_CHUNK + 1u : RULE_CHUNK; }
 /* 10-27 (JD: "use the power mode icons that we show on the battery row,
  * right aligned on the right edge"): a Power option's row ends in its mode's
  * bulb, the dashboard's (graphics/power_bulb.c), at x 111-123 beside the
@@ -1825,7 +1923,7 @@ static uint8_t l_chunks(uint8_t s) {
     if (!is_row(s)) return title_chunks();
     row_t   x = row_at((uint8_t)(s - S_ROW0));
     if (x.kind == RK_MORE) return more_chunks(x.line);   /* P1d */
-    uint8_t n = row_ruled(&x) || row_icon_colour(&x) != 0 ? 4 : 3;   /* the rule, or a split row's icon chunk */
+    uint8_t n = (uint8_t)(3u + (row_ruled(&x) ? 1u : 0u) + (row_icon_colour(&x) != 0u ? 1u : 0u));   /* the rule; a split row's icon */
     return row_bulb(&x) ? (uint8_t)(n + 1u) : n;                    /* the bulb first */
 }
 /* A bulb's row: its chunk 0 the bulb, its own chunks from 1. */
@@ -1840,6 +1938,16 @@ static void bulb_row(const void *v, uint16_t row, uint16_t *px, uint16_t w) {
     power_bulb_row(b->mode, (uint8_t)(row - b->dy), px, (uint8_t)w, 0u, true);   /* MB_PANEL's order */
 }
 _Static_assert(MB_PANEL(0x1234u) == 0x3412u, "power_bulb_row()'s swap is MB_PANEL()");
+/* 12-07: the Music preview's play icon, the dashboard's triangle (display.c's
+ * icon_run()s): column pair i lit on rows i to size - 1 - i, from dy down;
+ * Small's 10 wide, so its two cells keep the artist's first column clear;
+ * Large's 12, the dashboard's. */
+typedef struct { uint8_t size, dy; uint16_t fg; } play_ctx_t;
+static void play_row(const void *v, uint16_t row, uint16_t *px, uint16_t w) {
+    const play_ctx_t *k = v;
+    uint16_t          r = (uint16_t)(row - k->dy);   /* wraps above dy: blank */
+    for (uint16_t i = 0; i < w; i++) px[i] = i < k->size && r >= (i >> 1) && r < k->size - (i >> 1) ? k->fg : 0u;
+}
 static uint8_t rows_per_piece(void) { return (uint8_t)(MB_PASS_BYTES / (CHUNK_MAX * 2u)); }   /* 4, both faces */
 /* A split row's cells 2-9 are narrower, so their pieces take 5 pixel rows: 3
  * pieces, not 4, which pays for the icon's own piece. Each piece costs about
@@ -1860,9 +1968,9 @@ static uint8_t l_pieces(uint8_t s, uint8_t c) {
     }
     if (s == S_SEP || s == S_BAR || (is_row(s) && c == 0)) return 1;   /* a row's lead: every pixel row at once */
     if (s == S_TITLE && c == 2) return 1;                              /* 10-28: Large's title's icon, one piece */
-    if (is_row(s) && c == RULE_CHUNK) {                               /* the summary's rule: one fill */
+    if (is_row(s) && c >= RULE_CHUNK) {                               /* the summary's rule: one fill */
         row_t x = row_at((uint8_t)(s - S_ROW0));
-        if (row_ruled(&x)) return 1;
+        if (row_ruled(&x) && c == rule_chunk(&x)) return 1;
     }
     const bool split = is_row(s) && row_split(s);
     if (split && c == 1) return 1;                                     /* the icon's two cells: every row at once too */
@@ -1949,11 +2057,15 @@ static bool icon12_paint(uint8_t icon, uint16_t x, uint16_t y, uint16_t w, uint1
  * `cursor_fg`; the title and the confirm's lines a 1 px one. g0: the first
  * glyph row drawn, at y (Large's title, 1: its rows 1-15 at y 0-14). */
 static ms_paint_t text_piece(const char *cells, uint16_t y, bool row, uint8_t cursor, uint16_t cursor_fg, uint8_t c,
-                             uint8_t p, uint16_t fg, uint16_t icon_fg, bool bulb, uint8_t g0, bool ticon, bool title) {
+                             uint8_t p, uint16_t fg, uint16_t icon_fg, bool bulb, uint8_t g0, bool ticon, bool title,
+                             bool band) {
     const uint8_t  lead  = row ? ROW_LEAD : 1u;
-    const uint8_t  fc    = face(), cw = mt_cell_w(fc), ch = (uint8_t)(mt_cell_h(fc) - g0);
+    /* 12-07, `band`: the Music preview's band, the bold face's 15 cells in any face's row, its glyph rows from g0
+     * (Small's 14-row row: rows 1-14, as the dashboard's song font crops them) */
+    const uint8_t  fc    = face(), cw = mt_cell_w(fc), ch = band ? (uint8_t)ROW_H : (uint8_t)(mt_cell_h(fc) - g0);
     /* 10-28: Regular's glyphs, but a title in Bold's (JD: "we still judiciously use bold"); the same cell */
-    mt_line_t      l     = {cells, COLS, lead, 1, false, false, cursor, title ? fc : gface()};
+    mt_line_t      l     = {cells, band ? (uint8_t)COLS_L : COLS, lead, 1, false, false, cursor,
+                            band ? (uint8_t)MT_LARGE : title ? fc : gface()};
     const bool     lc    = row && c == 0;              /* the row's lead */
     const bool     split = row && icon_fg != 0;        /* P3: cells 0-1 a chunk of their own */
     const bool     ic    = split && c == 1;            /* that chunk */
@@ -2026,7 +2138,8 @@ static ms_paint_t l_paint(uint8_t s, uint8_t c, uint8_t p) {
         else if (large() && ni + n > N && ni && ic[ni - 1u] == ' ') ni--;   /* Large: the icon's space goes first (the mock-up's) */
         memcpy(cells, ic, ni);
         memcpy(cells + ni, tt, n > N - ni ? N - ni : n);
-        return text_piece(cells, 0, false, 0, 0, c, p, pal[MP_WHITE], 0, false, geo()->title_r0, k != ICON12_NONE, true);
+        return text_piece(cells, 0, false, 0, 0, c, p, pal[MP_WHITE], 0, false, geo()->title_r0, k != ICON12_NONE, true,
+                          false);
     }
     row_t x = row_at((uint8_t)(s - S_ROW0));
     if (x.kind == RK_MORE) return more_paint(x.line, (uint16_t)(ROW_Y0 + (s - S_ROW0) * ROW_H), c, p);   /* P1d */
@@ -2038,9 +2151,15 @@ static ms_paint_t l_paint(uint8_t s, uint8_t c, uint8_t p) {
         }
         c--;
     }
-    if (c == RULE_CHUNK && row_ruled(&x)) {
+    if (c >= RULE_CHUNK && row_ruled(&x) && c == rule_chunk(&x)) {
         uint16_t y = (uint16_t)(ROW_Y0 + (s - S_ROW0) * ROW_H);
         return mb_fill(4, y, 123, y, pal[MP_GREY]) ? MS_PAINT_DONE : MS_PAINT_FAILED;
+    }
+    const bool band = x.kind == RK_NOTE && x.node == N_MUSIC && music_band_line(x.line);   /* 12-07 */
+    if (c == 1u && x.kind == RK_NOTE && x.node == N_MUSIC && row_icon_colour(&x) != 0u) {   /* 12-07: the play icon */
+        play_ctx_t k = {(uint8_t)(large() ? 12u : 10u), 2u, MB_PANEL(MENU_PLAY)};
+        return mb_rows(TEXT_X, (uint16_t)(ROW_Y0 + (s - S_ROW0) * ROW_H), (uint16_t)(2u * mt_cell_w(face())), ROW_H, play_row, &k)
+                   ? MS_PAINT_DONE : MS_PAINT_FAILED;
     }
     row_text(&x, cells);
     uint16_t fg = x.kind != RK_ITEM && x.kind != RK_VALUE ? pal[MP_WHITE]   /* a page's text, About's lines */
@@ -2050,7 +2169,8 @@ static ms_paint_t l_paint(uint8_t s, uint8_t c, uint8_t p) {
                                      : pal[MP_DIM];
     /* The cursor (JD, 10-24): in the lit row's lead, in its own colour. */
     return text_piece(cells, (uint16_t)(ROW_Y0 + (s - S_ROW0) * ROW_H), true, x.lit ? (uint8_t)MT_CURSOR[0] : 0u,
-                      pal[MP_CURSOR], c, p, fg, row_icon_colour(&x), row_bulb(&x), 0, false, false);
+                      pal[MP_CURSOR], c, p, fg, row_icon_colour(&x), row_bulb(&x), band && !large() ? 1u : 0u, false, false,
+                      band);
 }
 
 /* A Clock example's tick (10-25): the right half only, its cells 10-19 and
@@ -2174,7 +2294,7 @@ static ms_paint_t c_paint(uint8_t s, uint8_t c, uint8_t p) {
     size_t n = strlen(buf);
     memcpy(cells, buf, n > N ? N : n);
     return text_piece(cells, (node == N_CONNINFO ? geo()->info_y : geo()->c_y)[i], false, 0, 0, c, p, pal[MP_WHITE], 0, false, 0,
-                      false, false);
+                      false, false, false);
 }
 static const ms_layout_t L_CONFIRM = {6, c_sig, c_chunks, c_pieces, c_paint, 0, 0, 0};
 
@@ -2345,7 +2465,7 @@ static ms_paint_t e_paint(uint8_t s, uint8_t c, uint8_t p) {
     cells[COLS] = '\0';
     memcpy(cells, ln, strlen(ln));
     return text_piece(cells, (uint16_t)(HINT_Y0 + (s - vs - 1u) * ROW_H), false, 0, 0, c, p, pal[MP_WHITE], 0, false, 0,
-                      false, false);
+                      false, false, false);
 }
 static const ms_layout_t L_RANGE = {2 + BAR_N + 1 + 3, e_sig, e_chunks, e_pieces, e_paint, 0, 0, 0};
 static const ms_layout_t L_HUE   = {2 + ENV_N + 1 + 3, e_sig, e_chunks, e_pieces, e_paint, 0, 0, 0};
@@ -2632,7 +2752,7 @@ static menu_result_t activate(uint32_t now) {
                 /* About's bytes: read afresh. Its examples repaint whole:
                  * rows a quick re-entry left committed could alias (codex). */
                 pg.clk.have = false;
-                ms_invalidate_rows(S_ROW0 + 1u, CLOCK_EXAMPLES);
+                ms_invalidate_rows(S_ROW0 + 1u, node == N_MUSIC ? (uint8_t)(ROWS - 1u) : CLOCK_EXAMPLES);   /* Music's preview too */
             }
             if (node == N_BATT) {
                 /* Its rows repaint whole, as the Clock's: a quick re-entry
@@ -3128,13 +3248,13 @@ void menu_tick(uint32_t now, uint32_t idle_ms) {
      * outside the scheduler's scans (invalidating from a signature would
      * clear the slot ms_step() is painting): an INVALID row repaints
      * whatever its signature. */
-    if (cur()->node == N_CLOCK || cur()->node == N_MUSIC) {   /* 12-07: Music's Title only row reads the same time */
+    if (cur()->node == N_CLOCK || cur()->node == N_MUSIC) {   /* 12-07: Music's Music+clock row and preview read the same time */
         env_time_t now_t;
         (void)clock_now(&now_t);
         if (pg.clk.st & CK_JUMP) {
             pg.clk.st &= (uint8_t)~CK_JUMP;
             if (cur()->node == N_CLOCK) ms_invalidate_rows(S_ROW0 + 1u, CLOCK_EXAMPLES);
-            else ms_invalidate_rows(S_ROW0 + 1u + PLAYBACK_MUSIC_TITLE, 1u);
+            else ms_invalidate_rows(S_ROW0 + 1u + PLAYBACK_MUSIC_CLOCK, (uint8_t)(ROWS - 1u - PLAYBACK_MUSIC_CLOCK));   /* to the band */
         }
     }
     /* The Battery page: the readout's class changing (batt_class()) repaints

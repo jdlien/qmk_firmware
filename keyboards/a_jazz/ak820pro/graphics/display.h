@@ -76,7 +76,7 @@ uint8_t display_clock_mode_next(uint8_t mode);
  * clock's: the menu, Fn+M and a profile's load persist it (kb_eeconfig). */
 void    display_set_music_mode(uint8_t music);
 uint8_t display_get_music_mode(void);
-uint8_t display_music_mode_next(uint8_t music);   /* Fn+M: Elapsed, Remaining, Title only, Off, and around */
+uint8_t display_music_mode_next(uint8_t music);   /* Fn+M: Elapsed, Remaining, Music+clock, Off, and around */
 
 /* --- Host text slot -------------------------------------------------------
  * A single line the host pushes over raw HID, drawn in the band above the

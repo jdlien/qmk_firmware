@@ -74,7 +74,7 @@ enum ak820pro_keycodes {
     PWR_MODE,              // Fn+B: power mode, Always on -> Balanced -> Power saver -> Lights out (power.c)
     PROF_NXT,              // the next saved settings profile, wrapping (menu/profiles.c); unbound, assign in VIA
     PROF_PRV,              // the previous one
-    MUSIC_MODE,            // Fn+M: how the dashboard shows a song, Elapsed -> Remaining -> Title only -> Off (plans/MUSIC-DISPLAY-PLAN.md)
+    MUSIC_MODE,            // Fn+M: how the dashboard shows a song, Elapsed -> Remaining -> Music+clock -> Off (plans/MUSIC-DISPLAY-PLAN.md)
     AK820PRO_SAFE_RANGE
 };
 

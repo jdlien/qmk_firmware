@@ -58,11 +58,12 @@ bool playback_ticking(const playback_t *p);
  * (plans/MUSIC-DISPLAY-PLAN.md). Persisted (kb_eeconfig's clock byte, bits
  * 3-4; a profile's PR_CLOCK, the same bits): the values are frozen, 0 the
  * default, so a zeroed or older byte reads Elapsed.
- *   Elapsed    the song's lines, and the readout "pos/dur" in the clock's band
- *   Remaining  the song's lines, and "-left" in the band
- *   Title only the song's lines; the band keeps the clock
- *   Off        neither: the clock's band and an empty text slot */
-enum { PLAYBACK_MUSIC_ELAPSED = 0, PLAYBACK_MUSIC_REMAINING, PLAYBACK_MUSIC_TITLE, PLAYBACK_MUSIC_OFF, PLAYBACK_MUSIC_MODES };
+ *   Elapsed      the song's lines, and the readout "pos/dur" in the clock's band
+ *   Remaining    the song's lines, and "-left" in the band
+ *   Music+clock  the song's lines; the band keeps the clock ("Title only"
+ *                until a rename the day it was built)
+ *   Off          neither: the clock's band and an empty text slot */
+enum { PLAYBACK_MUSIC_ELAPSED = 0, PLAYBACK_MUSIC_REMAINING, PLAYBACK_MUSIC_CLOCK, PLAYBACK_MUSIC_OFF, PLAYBACK_MUSIC_MODES };
 
 /* The readout takes the clock's band: playing, in Elapsed or Remaining. */
 static inline bool playback_owns_band(bool active, uint8_t music) {
