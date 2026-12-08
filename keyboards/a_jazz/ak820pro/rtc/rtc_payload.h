@@ -103,6 +103,11 @@ typedef struct {
 static inline uint32_t rtc_frame_trim_fine(uint32_t p, int64_t off_ms, uint32_t interval_s, rtc_ft_rec_t prev,
                                            rtc_ft_rec_t *rec) {
     *rec = (rtc_ft_rec_t){0};
+    /* Outside the clamp (the legacy PCF trim's bounds are wider): explicit
+     * recovery to the clamp, the evidence discarded, since that move is past
+     * the cap (codex, revision 3's verify). */
+    if (p < 28000u) return 28000u;
+    if (p > 40000u) return 40000u;
     if (interval_s < RTC_FT_FINE_MIN_S || interval_s > RTC_FT_MAX_S) return p;
     if (off_ms > 36000000 || off_ms < -36000000) return p;
     if (off_ms < RTC_FT_FINE_FLOOR_MS && off_ms > -RTC_FT_FINE_FLOOR_MS) return p;
@@ -128,7 +133,12 @@ static inline uint32_t rtc_frame_trim_fine(uint32_t p, int64_t off_ms, uint32_t 
      * revision 3's review). The period's own change, so the clamp counts. */
     int64_t done = (np - (int64_t)p) * 1000000 / ((int64_t)p + 1);
     int64_t left = ppm - done;
-    *rec = (rtc_ft_rec_t){.ok = left != 0 && (left > 0) == (ppm > 0), .ppm = (int32_t)left};
+    /* What's left must clear the same floor, over the window that measured
+     * it, or a remainder too small to see authorizes the next trim (codex,
+     * revision 3's verify, must-fix 1: -144, -150, then a 65 ms late frame
+     * trimmed 3 counts on 6 ms). */
+    int64_t left_ms = (left < 0 ? -left : left) * (int64_t)interval_s / 1000;
+    *rec = (rtc_ft_rec_t){.ok = left_ms >= RTC_FT_FINE_FLOOR_MS && (left > 0) == (ppm > 0), .ppm = (int32_t)left};
     return (uint32_t)np;
 }
 
@@ -186,8 +196,13 @@ static inline uint32_t rtc_ft_propose(const rtc_ft_t *w, const rtc_ft_snap_t *no
         return now->p;
     /* Both ends fine, or today's rules: a BT frame never trims a short window
      * with BT's jitter, nor a fine frame one a BT set opened (R3-2). */
-    if (fine && w->fine_open)
-        return rtc_frame_trim_fine(now->p, off_ms, now->secs - w->at.secs, w->prev, rec);
+    if (fine && w->fine_open) {
+        uint32_t np = rtc_frame_trim_fine(now->p, off_ms, now->secs - w->at.secs, w->prev, rec);
+        /* The coarse rule's half step reads the last trim's sign: a fine trim
+         * is the last trim (codex, revision 3's verify). */
+        if (np != now->p) *sign = np > now->p ? 1 : -1;
+        return np;
+    }
     return rtc_frame_trim(now->p, off_ms, now->secs - w->at.secs, sign);
 }
 

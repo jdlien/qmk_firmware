@@ -240,6 +240,10 @@ static bool       pcf_maybe_stopped = false; /* recovery pending: loud health fl
  * written this recently as it is (RADIO-CLOCK-PLAN revision 3, R3-5). */
 static bool       pcf_verified = false;
 static uint32_t   pcf_verified_s = 0;
+/* ...granted only by a current, unvoided bracket that saw the PCF's second
+ * land within this of the boundary aimed at (codex, revision 3's verify,
+ * must-fix 2: a write's STOP-clear read proves no phase). */
+#define RTC_FINE_PCF_PHASE_MS 25
 static bool       pcf_boot_stopped = false;  /* the PCF was STOPped at boot (F-005): page 1's flag 0x20 */
 static uint32_t   pcf_backoff_until = 0;  /* rtc_seconds_count */
 
@@ -1319,8 +1323,9 @@ static bool ps_state_idle(void);
 #define RTC_FINE_PCF_KEEP_MS 250
 #define RTC_FINE_PCF_KEEP_S  600u
 static bool pcf_keep(uint8_t flags, bool have_now, int32_t off) {
-    const uint8_t fine = RTC_SETF_FRAME | RTC_SETF_FRAME_FINE;
-    return (flags & fine) == fine && !(flags & RTC_SETF_FORCE_STEP) && have_now && off > -RTC_FINE_PCF_KEEP_MS &&
+    /* Any dongle frame, STEPPED too (the agent's quarantine sends an hour of
+     * them; codex, revision 3's verify): the rule is the size, not the trim. */
+    return (flags & RTC_SETF_FRAME_FINE) && !(flags & RTC_SETF_FORCE_STEP) && have_now && off > -RTC_FINE_PCF_KEEP_MS &&
            off < RTC_FINE_PCF_KEEP_MS && pcf_verified && !pcfs.stale && !pcf_pending && ps_state_idle() &&
            !pcf_maybe_stopped && (uint32_t)(rtc_seconds_count - pcf_verified_s) < RTC_FINE_PCF_KEEP_S;
 }
@@ -1360,11 +1365,12 @@ bool rtc_set_time(const rtc_time_t *t)
      * given-up recovery may have left STOP asserted: pcf_write() writes the
      * calendar, not the control register, so a run (which asserts STOP and
      * releases it) is still owed (codex, the rtc fixes' verify, must-fix 2). */
-    if (ok && ps_state_idle() && !pcf_maybe_stopped) {
-        pcf_sync_written(&pcfs);
-        pcf_verified = true; pcf_verified_s = rtc_seconds_count;
-    }
+    if (ok && ps_state_idle() && !pcf_maybe_stopped) pcf_sync_written(&pcfs);
     else                                             pcf_sync_request(&pcfs);
+    /* A whole-second write: this board's clone keeps its old subsecond phase
+     * through it (docs/clock.md), so the PCF is no phase reference to keep
+     * (codex, revision 3's verify, must-fix 2). */
+    pcf_verified = false;
 
     rtcSetTime(&RTCD1, &dt);
     rtc_valid = true;
@@ -1707,7 +1713,7 @@ static void pcf_machine_step(void)
          * review, should-fix 8). A slew lasts at most ~25 s. */
         if (slew_state != SLEW_IDLE || reload_pending) return;
         if (!rtc_valid) return;   /* no time of the board's to write (codex on F-005) */
-        pcf_sync_run_start(&pcfs);
+        pcf_sync_run_start(&pcfs); pcf_verified = false;
         ps_brk_void = false;   /* a correction from here on voids this run's bracket */
         ps_state = PS_STOP_READ; ps_attempts = 0;
         /* fall through */
@@ -1732,7 +1738,7 @@ static void pcf_machine_step(void)
              * written for it (the verify's must-fix 1). */
             if (slew_state != SLEW_IDLE || reload_pending) return;
             if (!ps_plan()) return;
-            pcf_sync_run_start(&pcfs);
+            pcf_sync_run_start(&pcfs); pcf_verified = false;
             ps_brk_void = false;   /* this plan is after the correction */
         }
         struct tm tm_s; rtc_time_t t;
@@ -1782,7 +1788,6 @@ static void pcf_machine_step(void)
              * already voided it; that is kept (codex, the rtc fixes' verify,
              * should-fix 2). */
             if (pcf_sync_run_ok(&pcfs)) ps_brk_void = true;
-            if (!pcfs.stale) { pcf_verified = true; pcf_verified_s = rtc_seconds_count; }
             ps_state = PS_BRACKET; ps_attempts = 0; ps_brk_prev_sec = -1;
         } else ps_fail();
         return;
@@ -1821,6 +1826,9 @@ static void pcf_machine_step(void)
             pcf_brk_width_ms = (uint16_t)(w < 0 ? 0 : w > 65535 ? 65535 : w);
             int64_t err  = edge - ps_boundary_ms;              /* + = PCF late */
             pcf_boundary_err_ms = (int16_t)(err > 32767 ? 32767 : err < -32768 ? -32768 : err);
+            if (err >= -RTC_FINE_PCF_PHASE_MS && err <= RTC_FINE_PCF_PHASE_MS && !pcfs.stale) {
+                pcf_verified = true; pcf_verified_s = rtc_seconds_count;   /* R3-5's reference, measured */
+            }
             /* Adapt the lead: PCF late -> release earlier next time. */
             int32_t nd = pcf_d_first_ms + (int32_t)(err / 2);
             if (nd < 300) nd = 300;

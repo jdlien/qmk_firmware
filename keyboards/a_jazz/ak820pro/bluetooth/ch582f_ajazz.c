@@ -553,7 +553,8 @@ static uint8_t lcc_set(const lockchan_clock_t *at, int16_t *off) {
     };
     /* A frame closes the rate trim's window, unless the host stepped; the
      * dongle's by the fine rule (RADIO-CLOCK-PLAN revision 3). */
-    uint8_t flags = at->stepped ? 0 : (uint8_t)(RTC_SETF_FRAME | (at->fine ? RTC_SETF_FRAME_FINE : 0));
+    uint8_t fine  = at->fine ? RTC_SETF_FRAME_FINE : 0;   /* STEPPED too: the PCF's rule (rtc.c's pcf_keep) */
+    uint8_t flags = at->stepped ? fine : (uint8_t)(RTC_SETF_FRAME | fine);
     return rtc_set_time_ms(&t, at->ms, flags, 0x7FFF, off);
 }
 
@@ -1105,13 +1106,18 @@ static void r81_clock_apply(uint8_t *buf, uint32_t rx_ms, uint32_t gap) {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_APPLIED;
         memcpy(&buf[RAW81_CLOCK_RESULT + 1], &lcc.off, 2);
         buf[RAW81_CLOCK_RESULT + 3] = lcc.status;
+        /* The frame trims since boot, after this set: the host's log marks
+         * the acquisition's first (RADIO-CLOCK-PLAN revision 3; codex). */
+        uint16_t ft[2];
+        rtc_frame_trim_stats(&ft[0], &ft[1]);
+        memcpy(&buf[RAW81_CLOCK_RESULT + 4], &ft[0], 2);
     } else if (lcc.refused != refused) {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_REFUSED;
     } else {
         buf[RAW81_CLOCK_RESULT] = RAW81_CLOCK_PENDING;
     }
 }
-_Static_assert(RAW81_CLOCK_BODY + LOCKCHAN_CLOCK_LEN <= RAW81_INNER && RAW81_CLOCK_RESULT + 4 <= RAW81_PAYLOAD,
+_Static_assert(RAW81_CLOCK_BODY + LOCKCHAN_CLOCK_LEN <= RAW81_INNER && RAW81_CLOCK_RESULT + 6 <= RAW81_PAYLOAD,
                "the clock body fits the inner, its result the reply");
 
 /* At most one a pass, never nested (R2-2); the reply never leaves over USB
