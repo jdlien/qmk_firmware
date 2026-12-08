@@ -235,6 +235,11 @@ static uint8_t    ps_recover_tries = 0;
 static uint16_t   deferred_passes = 0;    /* passes skipped because a blit was busy */
 static bool       pcf_backoff = false;    /* 3 consecutive failures: one attempt/min */
 static bool       pcf_maybe_stopped = false; /* recovery pending: loud health flag (Phase 3) */
+/* The last write the PCF verified (a run of the latest generation, or the
+ * legacy set's), in rtc_seconds_count: a small fine correction leaves a PCF
+ * written this recently as it is (RADIO-CLOCK-PLAN revision 3, R3-5). */
+static bool       pcf_verified = false;
+static uint32_t   pcf_verified_s = 0;
 static bool       pcf_boot_stopped = false;  /* the PCF was STOPped at boot (F-005): page 1's flag 0x20 */
 static uint32_t   pcf_backoff_until = 0;  /* rtc_seconds_count */
 
@@ -1035,7 +1040,7 @@ static void ft_snap(rtc_ft_snap_t *s) {
  * it ran with) is published, and for a host's phase-correct set the window
  * opens anew, after the set's own clock_gen. The ISR loads a new period at
  * the next match, or at a running slew's end, which restores P_nom. */
-static void ft_accepted(uint32_t p, uint32_t np, int8_t sign, bool open) {
+static void ft_accepted(uint32_t p, uint32_t np, int8_t sign, bool open, bool fine, rtc_ft_rec_t rec) {
     if (np != p) {
 #ifdef CONSOLE_ENABLE
         printf("[rtc] frame trim %lu -> %lu\n", (unsigned long)p, (unsigned long)np);
@@ -1047,7 +1052,7 @@ static void ft_accepted(uint32_t p, uint32_t np, int8_t sign, bool open) {
     if (open) {
         rtc_ft_snap_t s;
         ft_snap(&s);
-        rtc_ft_open(&ft, &s);
+        rtc_ft_open(&ft, &s, fine, rec);
     }
 }
 
@@ -1174,6 +1179,7 @@ static void rtc_clock_discipline(void)
                      * trim. Estimator arithmetic above is unchanged. */
                     P_nom = np;
                     reload_pending = true;
+                    rtc_ft_drop(&ft);   /* the frame trim's window can't span it (codex, revision 3's review) */
                     /* Propose ANY accepted, sane trim. NOT a wait-for-convergence
                      * rule: near lock the measurement windows grow very long
                      * and step sizes are not guaranteed monotonic (the
@@ -1280,12 +1286,13 @@ bool rtc_get_time(rtc_time_t *out)
  * window restarts (it measures against the PCF's absolute time, which this
  * correction is about to rewrite: must-fix 1), and the PCF is stale until a
  * write of this generation lands (must-fix 5). */
-static void host_correction_accepted(bool persist)
+static void host_correction_accepted(bool persist, bool keep_pcf)
 {
     host_sync_gen++;
 #ifdef RTC_AUTO_CALIBRATION
     rtc_cal_valid = false;
 #endif
+    if (keep_pcf) return;   /* R3-5: the PCF stays the reference it is; no writer runs (pcf_keep()) */
     ps_brk_void = true;
     /* A host's SKIP_PCF set (none sends one: the agents' flags are 0) takes
      * the persistence on itself: the PCF is not asked for, but it is no
@@ -1296,6 +1303,27 @@ static void host_correction_accepted(bool persist)
 }
 
 static bool ps_state_idle(void);
+
+/* RADIO-CLOCK-PLAN revision 3, R3-5: the dongle's frames come a minute
+ * apart, and off USB every accepted set wrote the PCF at once
+ * (pcf_sync_may_start()): sixty STOP/write/release/verify runs an hour, and
+ * their brackets (codex, revision 3's review, must-fix 3). A fine frame's
+ * correction under RTC_FINE_PCF_KEEP_MS, with the PCF verified within
+ * RTC_FINE_PCF_KEEP_S, leaves the PCF as it is: not stale, not asked for.
+ * Since that write the PCF has kept its own crystal's time (about 58 ppm,
+ * 35 ms in 10 min); the correction is the board's ILRC, not the PCF's, so it
+ * stays a reference for a wake and the discipline. A larger correction, an
+ * older write, a PCF already stale, or a writer pending or running (its
+ * bracket would learn a moved phase) take the usual path, so a write still
+ * lands every 10 minutes while frames come. */
+#define RTC_FINE_PCF_KEEP_MS 250
+#define RTC_FINE_PCF_KEEP_S  600u
+static bool pcf_keep(uint8_t flags, bool have_now, int32_t off) {
+    const uint8_t fine = RTC_SETF_FRAME | RTC_SETF_FRAME_FINE;
+    return (flags & fine) == fine && !(flags & RTC_SETF_FORCE_STEP) && have_now && off > -RTC_FINE_PCF_KEEP_MS &&
+           off < RTC_FINE_PCF_KEEP_MS && pcf_verified && !pcfs.stale && !pcf_pending && ps_state_idle() &&
+           !pcf_maybe_stopped && (uint32_t)(rtc_seconds_count - pcf_verified_s) < RTC_FINE_PCF_KEEP_S;
+}
 
 bool rtc_set_time(const rtc_time_t *t)
 {
@@ -1310,7 +1338,7 @@ bool rtc_set_time(const rtc_time_t *t)
      * 0xFF, which ak820ctl's legacy set reports as unhandled and exits 1 on,
      * without retrying: no current tool sends two of these in one pass. */
     if (rtc_wake_busy() || sleep_recovering() || rtc_pass_used_bus()) return false;
-    host_correction_accepted(true);   /* the SN32 is set below whatever the PCF does */
+    host_correction_accepted(true, false);   /* the SN32 is set below whatever the PCF does */
     clock_gen++;
     rtc_to_chibiostime(t, &dt);
 
@@ -1332,7 +1360,10 @@ bool rtc_set_time(const rtc_time_t *t)
      * given-up recovery may have left STOP asserted: pcf_write() writes the
      * calendar, not the control register, so a run (which asserts STOP and
      * releases it) is still owed (codex, the rtc fixes' verify, must-fix 2). */
-    if (ok && ps_state_idle() && !pcf_maybe_stopped) pcf_sync_written(&pcfs);
+    if (ok && ps_state_idle() && !pcf_maybe_stopped) {
+        pcf_sync_written(&pcfs);
+        pcf_verified = true; pcf_verified_s = rtc_seconds_count;
+    }
     else                                             pcf_sync_request(&pcfs);
 
     rtcSetTime(&RTCD1, &dt);
@@ -1376,6 +1407,10 @@ uint8_t rtc_set_time_ms(const rtc_time_t *t, uint16_t ms, uint8_t flags, int16_t
      * the set is accepted (codex, the trim's review, should-fix 6). */
     uint32_t P_set = P_nom;
     int8_t   ft_sg = ft.sign;
+    /* Revision 3: a fine frame's set opens a fine window, carrying what the
+     * window it closes measured. */
+    bool         ft_fine = (flags & (RTC_SETF_FRAME | RTC_SETF_FRAME_FINE)) == (RTC_SETF_FRAME | RTC_SETF_FRAME_FINE);
+    rtc_ft_rec_t ft_rec  = {0};
     if (have_now) {
         RTCDateTime dt_n; struct tm tm_n;
         rtc_to_chibiostime(&now.t, &dt_n);
@@ -1391,7 +1426,7 @@ uint8_t rtc_set_time_ms(const rtc_time_t *t, uint16_t ms, uint8_t flags, int16_t
             /* The full-width offset: the reply's s16 saturates (must-fix 1). */
             rtc_ft_snap_t sn;
             ft_snap(&sn);
-            P_set = rtc_ft_propose(&ft, &sn, ref_state == REF_SOF, slew_state != SLEW_IDLE, o, &ft_sg);
+            P_set = rtc_ft_propose(&ft, &sn, ref_state == REF_SOF, slew_state != SLEW_IDLE, o, ft_fine, &ft_sg, &ft_rec);
         }
     }
 
@@ -1409,16 +1444,17 @@ uint8_t rtc_set_time_ms(const rtc_time_t *t, uint16_t ms, uint8_t flags, int16_t
         int32_t r = (int32_t)(D - (int64_t)d * N);
         /* The new period before the slew starts: the ISR's slew values are
          * taken from P_nom. */
-        ft_accepted(P_nom, P_set, ft_sg, !(flags & RTC_SETF_INTERNAL));
+        ft_accepted(P_nom, P_set, ft_sg, !(flags & RTC_SETF_INTERNAL), ft_fine, ft_rec);
         chSysLock();
         slew_d = d; slew_r = r; slew_left = N; slew_state = SLEW_START;
         chSysUnlock();
-        if (!(flags & RTC_SETF_INTERNAL)) host_correction_accepted(!(flags & RTC_SETF_SKIP_PCF));
+        bool keep = pcf_keep(flags, have_now, off);
+        if (!(flags & RTC_SETF_INTERNAL)) host_correction_accepted(!(flags & RTC_SETF_SKIP_PCF), keep);
         slew_count++;
         last_host_offset_ms = (int16_t)off;
         last_sync_secs = rtc_seconds_count;
         if (offset_before) *offset_before = (int16_t)off;
-        if (!(flags & RTC_SETF_SKIP_PCF)) {
+        if (!(flags & RTC_SETF_SKIP_PCF) && !keep) {
             pcf_sync_request(&pcfs);        /* written from the board's clock once the slew is done (should-fix 8) */
         }
 #ifdef CONSOLE_ENABLE
@@ -1444,8 +1480,9 @@ uint8_t rtc_set_time_ms(const rtc_time_t *t, uint16_t ms, uint8_t flags, int16_t
     RTCDateTime dt_s;
     rtcConvertStructTmToDateTime(&tm_s, 0, &dt_s);
 
-    if (!(flags & RTC_SETF_INTERNAL)) host_correction_accepted(!(flags & RTC_SETF_SKIP_PCF));
-    ft_accepted(P_nom, P_set, ft_sg, false);   /* the window opens after the clock_gen below */
+    bool keep = pcf_keep(flags, have_now, off);
+    if (!(flags & RTC_SETF_INTERNAL)) host_correction_accepted(!(flags & RTC_SETF_SKIP_PCF), keep);
+    ft_accepted(P_nom, P_set, ft_sg, false, false, (rtc_ft_rec_t){0});   /* the window opens after the clock_gen below */
     chSysLock();
     slew_state = SLEW_IDLE;             /* a step supersedes any running slew */
     rtcSetTime(&RTCD1, &dt_s);          /* software seconds */
@@ -1472,9 +1509,9 @@ uint8_t rtc_set_time_ms(const rtc_time_t *t, uint16_t ms, uint8_t flags, int16_t
     last_sync_secs = rtc_seconds_count;
     last_host_offset_ms = (int16_t)off;
     if (offset_before) *offset_before = (int16_t)off;
-    if (!(flags & RTC_SETF_INTERNAL)) ft_accepted(P_nom, P_nom, ft.sign, true);   /* after its clock_gen */
+    if (!(flags & RTC_SETF_INTERNAL)) ft_accepted(P_nom, P_nom, ft.sign, true, ft_fine, ft_rec);   /* after its clock_gen */
 
-    if (!(flags & RTC_SETF_SKIP_PCF)) {
+    if (!(flags & RTC_SETF_SKIP_PCF) && !keep) {
         pcf_sync_request(&pcfs);       /* R5: the fast task performs the I2C, from the board's clock */
     }
     return RTC_SET_STEPPED;
@@ -1745,6 +1782,7 @@ static void pcf_machine_step(void)
              * already voided it; that is kept (codex, the rtc fixes' verify,
              * should-fix 2). */
             if (pcf_sync_run_ok(&pcfs)) ps_brk_void = true;
+            if (!pcfs.stale) { pcf_verified = true; pcf_verified_s = rtc_seconds_count; }
             ps_state = PS_BRACKET; ps_attempts = 0; ps_brk_prev_sec = -1;
         } else ps_fail();
         return;

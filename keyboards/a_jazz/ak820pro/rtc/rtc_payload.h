@@ -73,6 +73,65 @@ static inline uint32_t rtc_frame_trim(uint32_t p, int64_t off_ms, uint32_t inter
     return (uint32_t)np;
 }
 
+/* A fine window's measure, kept for the window its set opens
+ * (RADIO-CLOCK-PLAN revision 3, R3-2): `ok` when it cleared the floor, `ppm`
+ * its rate less any trim its set made (positive: the board's seconds too
+ * short). */
+typedef struct {
+    bool    ok;
+    int32_t ppm;
+} rtc_ft_rec_t;
+
+/* The fine rule (RADIO-CLOCK-PLAN revision 3, R3-3), for a fine frame closing
+ * a window a fine frame opened: the dongle's frames, every 60 s, so the trim
+ * tracks an ILRC whose rate moves hundreds of ppm in minutes.
+ * - The window is RTC_FT_FINE_MIN_S .. RTC_FT_MAX_S. The floor is an offset,
+ *   |off_ms| >= RTC_FT_FINE_FLOOR_MS, since a ppm floor shrinks with the
+ *   window (two frames' latency error, G1: well under 8 ms).
+ * - It trims only when this window and `prev`, the one before it, both
+ *   cleared the floor and agree in sign, and by the smaller rate. A frame
+ *   late in a way its host can't see reads high in its own window and, its
+ *   set off by the delay, low in the next: they disagree and nothing trims. A
+ *   run of similar delays cancels. No half step: the agreement replaces it.
+ * - `prev` is what the last trim left, not what it corrected, and past
+ *   RTC_FT_MAX_PPM agreeing windows are followed at the cap (both codex,
+ *   revision 3's review).
+ * Returns the new period, or `p`, clamped to 28000..40000; *rec is this
+ * window's measure less what this trim took. Pure, for the host tests. */
+#define RTC_FT_FINE_MIN_S     45u
+#define RTC_FT_FINE_FLOOR_MS  8
+static inline uint32_t rtc_frame_trim_fine(uint32_t p, int64_t off_ms, uint32_t interval_s, rtc_ft_rec_t prev,
+                                           rtc_ft_rec_t *rec) {
+    *rec = (rtc_ft_rec_t){0};
+    if (interval_s < RTC_FT_FINE_MIN_S || interval_s > RTC_FT_MAX_S) return p;
+    if (off_ms > 36000000 || off_ms < -36000000) return p;
+    if (off_ms < RTC_FT_FINE_FLOOR_MS && off_ms > -RTC_FT_FINE_FLOOR_MS) return p;
+    int64_t ppm = -off_ms * 1000 / (int64_t)interval_s;   /* |ppm| < 8e8: inside int32 */
+    *rec = (rtc_ft_rec_t){.ok = true, .ppm = (int32_t)ppm};
+    if (!prev.ok || prev.ppm == 0 || (prev.ppm > 0) != (ppm > 0)) return p;
+    int64_t mag = ppm < 0 ? -ppm : ppm, mag_prev = prev.ppm < 0 ? -(int64_t)prev.ppm : prev.ppm;
+    int64_t use = mag <= mag_prev ? ppm : prev.ppm;   /* the smaller rate, its sign shared */
+    /* Past the cap, two agreeing windows are a rate, not a host's step (one
+     * window alone never trims): followed at RTC_FT_MAX_PPM a trim, so a
+     * seed far off (a fresh flash's, never on USB) still comes into range
+     * (codex, revision 3's review, must-fix 4). */
+    if (use > RTC_FT_MAX_PPM) use = RTC_FT_MAX_PPM;
+    if (use < -RTC_FT_MAX_PPM) use = -RTC_FT_MAX_PPM;
+    int64_t delta = ((int64_t)p + 1) * use / 1000000;
+    if (delta == 0) return p;
+    int64_t np = (int64_t)p + delta;
+    if (np < 28000) np = 28000;
+    if (np > 40000) np = 40000;
+    /* The next window agrees with what this trim left, not with what it
+     * corrected: a settled clock's record is near zero, so one late frame
+     * after a large correction finds nothing to agree with (codex,
+     * revision 3's review). The period's own change, so the clamp counts. */
+    int64_t done = (np - (int64_t)p) * 1000000 / ((int64_t)p + 1);
+    int64_t left = ppm - done;
+    *rec = (rtc_ft_rec_t){.ok = left != 0 && (left > 0) == (ppm > 0), .ppm = (int32_t)left};
+    return (uint32_t)np;
+}
+
 /* The trim's window, pure so the host tests run its lifecycle (codex, the
  * trim's review, should-fix 5). rtc.c snapshots the board: its seconds, the
  * wake credits, the period, clock_gen (every phase change but a host's
@@ -91,15 +150,26 @@ typedef struct {
     rtc_ft_snap_t at;
     int8_t        sign;
     uint16_t      trims, period;   /* since boot; the last trim's period, 0: none */
+    /* Revision 3: a fine frame's accepted set opened this window, and the
+     * window that closed at that set measured `prev`. Anything else that opens
+     * or drops a window clears both. */
+    bool          fine_open;
+    rtc_ft_rec_t  prev;
 } rtc_ft_t;
 
-static inline void rtc_ft_open(rtc_ft_t *w, const rtc_ft_snap_t *now) {
-    w->valid = true;
-    w->at    = *now;
+/* `fine`: a fine frame's accepted set opens it (RTC_SETF_FRAME_FINE, no
+ * STEPPED); `prev` the window it closed, or {0} for anything else. */
+static inline void rtc_ft_open(rtc_ft_t *w, const rtc_ft_snap_t *now, bool fine, rtc_ft_rec_t prev) {
+    w->valid     = true;
+    w->at        = *now;
+    w->fine_open = fine;
+    w->prev      = fine ? prev : (rtc_ft_rec_t){0};
 }
 
 static inline void rtc_ft_drop(rtc_ft_t *w) {
-    w->valid = false;
+    w->valid     = false;
+    w->fine_open = false;
+    w->prev      = (rtc_ft_rec_t){0};
 }
 
 /* A frame's set at `now`, before it is applied: the period it should use,
@@ -108,11 +178,16 @@ static inline void rtc_ft_drop(rtc_ft_t *w) {
  * SOF is the reference or a slew still runs; not when the clock, a sleep,
  * a wake credit or the period moved since the window opened. */
 static inline uint32_t rtc_ft_propose(const rtc_ft_t *w, const rtc_ft_snap_t *now, bool sof, bool slewing,
-                                      int64_t off_ms, int8_t *sign) {
+                                      int64_t off_ms, bool fine, int8_t *sign, rtc_ft_rec_t *rec) {
     *sign = w->sign;
+    *rec  = (rtc_ft_rec_t){0};
     if (!w->valid || sof || slewing) return now->p;
     if (now->gen != w->at.gen || now->sleeps != w->at.sleeps || now->credit != w->at.credit || now->p != w->at.p)
         return now->p;
+    /* Both ends fine, or today's rules: a BT frame never trims a short window
+     * with BT's jitter, nor a fine frame one a BT set opened (R3-2). */
+    if (fine && w->fine_open)
+        return rtc_frame_trim_fine(now->p, off_ms, now->secs - w->at.secs, w->prev, rec);
     return rtc_frame_trim(now->p, off_ms, now->secs - w->at.secs, sign);
 }
 
