@@ -304,7 +304,7 @@
     },
     {
       "name": "MUSIC_MODE",
-      "title": "Music: Elapsed / Remaining / Title only / Off",
+      "title": "Music: Elapsed / Remaining / Music+clock / Off",
       "shortName": "Music"
     }
   ]

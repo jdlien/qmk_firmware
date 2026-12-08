@@ -186,7 +186,7 @@ static int8_t clk_row(uint8_t node) {
     if (node == N_CLK4 || node == N_CLK5) return (int8_t)(4 + node - N_CLK4);
     return -1;
 }
-static const char *clock_example(uint8_t row, char *buf);   /* by row_sig(), below */
+static const char *clock_example(uint8_t row, char *buf, bool zero);   /* by row_sig(), below */
 static const char *music_sample(uint8_t music, char *buf);  /* 12-07: the Music page's right column, below */
 typedef struct row_s row_t;
 static void music_note(const row_t *x, char *out);          /* 12-07: the Music page's preview, below */
@@ -1504,8 +1504,8 @@ static void row_text(const row_t *x, char *out) {
     const char *value = "";
     if (x->node == N_POWER) value = w ? "" : power_short[x->val & 3u];   /* Large: its bulb (row_bulb()) */
     else if (x->node == N_CLOCK) value = clock_short_by_enum[x->val % CLOCK_ROWS];
-    else if (clk_row(x->node) >= 0 && w) label = clk_row(x->node) < 5 ? clock_example((uint8_t)clk_row(x->node), buf) : "Off";
-    else if (clk_row(x->node) >= 0 && clk_row(x->node) < 5) value = clock_example((uint8_t)clk_row(x->node), buf);
+    else if (clk_row(x->node) >= 0 && w) label = clk_row(x->node) < 5 ? clock_example((uint8_t)clk_row(x->node), buf, false) : "Off";
+    else if (clk_row(x->node) >= 0 && clk_row(x->node) < 5) value = clock_example((uint8_t)clk_row(x->node), buf, false);
     else if (x->node == N_BATT) {   /* Large's room for it: 5 */
         uint8_t v = (uint8_t)(x->val % BATT_VIEWS);
         value     = w && v == 0u ? "%" : w && v == 3u ? "Icon" : batt_short[v];
@@ -1630,13 +1630,16 @@ static bool clock_now(env_time_t *t) {
 }
 /* The Clock's examples (10-25): the format each row's mode shows, at the
  * RTC's time now. */
-__attribute__((noinline)) static const char *clock_example(uint8_t row, char *buf) {   /* buf: 24 */
+__attribute__((noinline)) static const char *clock_example(uint8_t row, char *buf, bool zero) {   /* buf: 24 */
     static const char *const months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     env_time_t t;
     uint8_t    mode   = clock_enum[row];
     bool       twelve = mode == 1u || mode == 5u, secs = mode == 0u || mode == 1u;
-    if (!clock_now(&t)) return row == 4u ? "--- --, ----" : secs ? "--:--:--" : "--:--";
+    if (!clock_now(&t)) {   /* unset: dashes; `zero` (12-07, the Music preview): a time as the dashboard draws it, midnight */
+        if (!zero || row == 4u) return row == 4u ? "--- --, ----" : secs ? "--:--:--" : "--:--";
+        memset(&t, 0, sizeof t);   /* draw_clock()'s: an invalid read zeroed; its date keeps the dashes */
+    }
     unsigned hh = t.hours;
     if (twelve) {
         hh %= 12u;
@@ -1717,12 +1720,13 @@ static int8_t clock_row_of(uint8_t mode) {
 }
 /* The preview's band: the readouts' fixed times; the clock as its format
  * shows it on the dashboard (clock_example(): seconds, AM/PM, the date with
- * its year); nothing when the clock is Off. buf: 24. */
+ * its year; unset, the dashboard's midnight, or the date's dashes); nothing
+ * when the clock is Off. buf: 24. */
 static const char *music_band(uint8_t music, char *buf) {
     if (music == PLAYBACK_MUSIC_ELAPSED) return "2:34/3:45";
     if (music == PLAYBACK_MUSIC_REMAINING) return "-1:11";
     int8_t row = clock_row_of(model_clock);
-    return row >= 0 && row < 5 ? clock_example((uint8_t)row, buf) : "";
+    return row >= 0 && row < 5 ? clock_example((uint8_t)row, buf, true) : "";
 }
 /* A preview line's cells (out: COLS cells of spaces). The band's are the
  * bold face's 15, centred (l_paint() draws them in it); the play icon's
@@ -2169,7 +2173,8 @@ static ms_paint_t l_paint(uint8_t s, uint8_t c, uint8_t p) {
                                      : pal[MP_DIM];
     /* The cursor (JD, 10-24): in the lit row's lead, in its own colour. */
     return text_piece(cells, (uint16_t)(ROW_Y0 + (s - S_ROW0) * ROW_H), true, x.lit ? (uint8_t)MT_CURSOR[0] : 0u,
-                      pal[MP_CURSOR], c, p, fg, row_icon_colour(&x), row_bulb(&x), band && !large() ? 1u : 0u, false, false,
+                      pal[MP_CURSOR], c, p, fg, row_icon_colour(&x), row_bulb(&x), band && !large() ? 1u : 0u, false,
+                      x.kind == RK_NOTE && x.node == N_MUSIC && x.line == 0u && large(),   /* the title bold, as the dashboard's */
                       band);
 }
 
