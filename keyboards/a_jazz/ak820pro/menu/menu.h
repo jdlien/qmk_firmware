@@ -63,8 +63,9 @@ bool          menu_long_wait(void);                       /* P3: the Pairing pag
  * it, re-lays out an open menu, repaints the song text. */
 void          menu_font_set(uint8_t font);
 void          menu_refont(void);   /* menu_font_set()'s: the open menu's frames and layout in the new face */
+void          menu_reclear(void);  /* 12-10: the current page's layout again, cleared, where it is */
 void          menu_font_shown(void);   /* 10-28: the Font page's preview moved: menu_refont(), if the menu holds the panel */
-void          menu_orient_shown(void); /* 12-10: the screen's orientation changed: the same */
+void          menu_orient_shown(void); /* 12-10: the screen's orientation changed: menu_reclear(), if the menu holds the panel */
 
 /* P5c, Rename (plans/SETTINGS-PROFILES-PLAN.md, "Rename"): the one page that
  * takes typing. menu_key() sees every key event but the knob's, before QMK

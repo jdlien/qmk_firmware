@@ -2555,6 +2555,15 @@ void menu_refont(void) {
         frame_t *f = &stack[i];
         f->top     = is_page(f->node) ? 0u : (uint8_t)(f->cursor / ROWS * ROWS);
     }
+    menu_reclear();
+}
+
+/* The current page's layout again, cleared in bands, every slot repainted,
+ * where it is: menu_refont()'s end, and (12-10) an orientation change, which
+ * keeps each page's place (a page of text, More info's QR code: codex, the
+ * code's second review, 5). */
+void menu_reclear(void) {
+    if (!depth) return;
     uint8_t n = cur()->node;
     ms_set_layout(is_confirm(n) ? &L_CONFIRM : is_editor(n) ? (is_hue_editor(n) ? &L_HUE : &L_RANGE) : l_list(), true);
 }
