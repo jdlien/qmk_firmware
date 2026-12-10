@@ -243,9 +243,11 @@ void kb_eeconfig_set_ind_level(uint8_t which, uint8_t level) {
 #define BV_REG   0x08u
 #define BV_FACE  (BV_SMALL | BV_REG)
 #define BV_ICON  0x10u
+#define BV_ORIENT 0x60u   /* 12-10: the screen's orientation, KB_ORIENT_* << 5 */
 static uint8_t bv_norm(void) {
     uint8_t b   = kb_config.batt_view;
-    bool    bad = (b & (uint8_t)~(BV_VIEW | BV_FACE | BV_ICON)) || (b & BV_FACE) == BV_FACE || ((b & BV_ICON) && (b & BV_VIEW));
+    bool    bad = (b & (uint8_t)~(BV_VIEW | BV_FACE | BV_ICON | BV_ORIENT)) || (b & BV_FACE) == BV_FACE ||
+               ((b & BV_ICON) && (b & BV_VIEW)) || (b & BV_ORIENT) == BV_ORIENT;
     return bad ? 0u : b;
 }
 /* The canonical byte, written when it isn't what is stored. A valid byte
@@ -265,7 +267,7 @@ uint8_t kb_eeconfig_get_batt_view(void) {
 
 void kb_eeconfig_set_batt_view(uint8_t v) {
     if (v < KB_BATT_VIEW_PERCENT || v > KB_BATT_VIEW_ICON) return;
-    bv_put((uint8_t)((bv_norm() & BV_FACE) | (v == KB_BATT_VIEW_ICON ? BV_ICON : v)));   /* the face kept */
+    bv_put((uint8_t)((bv_norm() & (BV_FACE | BV_ORIENT)) | (v == KB_BATT_VIEW_ICON ? BV_ICON : v)));   /* the face and the orientation kept */
 }
 
 uint8_t kb_eeconfig_get_font(void) {
@@ -275,7 +277,15 @@ uint8_t kb_eeconfig_get_font(void) {
 
 void kb_eeconfig_set_font(uint8_t font) {
     if (font != KB_FONT_LARGE && font != KB_FONT_SMALL && font != KB_FONT_REGULAR) return;
-    bv_put((uint8_t)((bv_norm() & (BV_VIEW | BV_ICON)) | (font == KB_FONT_SMALL ? BV_SMALL : font == KB_FONT_REGULAR ? BV_REG : 0u)));   /* the readout kept */
+    bv_put((uint8_t)((bv_norm() & (BV_VIEW | BV_ICON | BV_ORIENT)) |
+                     (font == KB_FONT_SMALL ? BV_SMALL : font == KB_FONT_REGULAR ? BV_REG : 0u)));   /* the readout and the orientation kept */
+}
+
+uint8_t kb_eeconfig_get_orientation(void) { return (uint8_t)((bv_norm() & BV_ORIENT) >> 5); }   /* unset or garbage: the build's */
+
+void kb_eeconfig_set_orientation(uint8_t o) {
+    if (o > KB_ORIENT_FLIPPED) return;
+    bv_put((uint8_t)((bv_norm() & (uint8_t)~BV_ORIENT) | (uint8_t)(o << 5)));   /* the readout and the face kept */
 }
 
 #ifdef WDT_TEST_HOOKS

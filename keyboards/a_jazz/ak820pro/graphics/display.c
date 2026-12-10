@@ -1439,7 +1439,16 @@ uint32_t display_redraw_dashboard(uint32_t trigger_time, void *cb_arg) {
     return 0;   /* one-shot */
 }
 
+/* 12-10, the orientation setting (plans/SETTINGS-WINDOW-PLAN.md): the stored
+ * KB_ORIENT_* to the panel, 0 the build's own. Before lcd_init() the init
+ * sequence's; after it, at once, the panel's owner repainting. */
+void display_apply_orientation(void) {
+    uint8_t o = kb_eeconfig_get_orientation();
+    lcd_set_flipped(o == KB_ORIENT_DEFAULT ? lcd_flipped_default() : o == KB_ORIENT_FLIPPED);
+}
+
 bool display_init_kb(void) {
+    display_apply_orientation();   // the setting's, read by kb_eeconfig_init() before this
     lcd_init();          // GC9107 bring-up, rotation 270
 
     // Splash logo, held until the deferred dashboard repaint below.

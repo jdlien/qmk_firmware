@@ -86,6 +86,17 @@ uint8_t prof_step(bool next, uint8_t *slot);        /* the Next or Previous key'
 bool    prof_take_changed(void);                    /* the host wrote the block since the last call: the menu repaints */
 void    prof_capture(uint8_t *rec, uint8_t fields); /* the live settings as a record, state and crc set */
 uint8_t prof_apply(const uint8_t *rec, bool live);  /* PROF_OK, or PROF_OK_EFFECT_SKIPPED; the power mode only `live` */
+/* 12-10, HC_PROFILES sub 9's fields (plans/SETTINGS-WINDOW-PLAN.md): append
+ * only, the host's table is by number. The values: Lights 0/1; the effect its
+ * stable id; hue, saturation, brightness and speed 0-255; the screen 0-100;
+ * the indicators 0-100; the clock enum display_clock_mode; Music
+ * PLAYBACK_MUSIC_*; the readout 1-4; the font ENV_FONT_*; the power mode 0-3;
+ * the orientation ENV_ORIENT_*. */
+enum {
+    PSET_LIGHTS = 1, PSET_EFFECT, PSET_HUE, PSET_SAT, PSET_VAL, PSET_SPEED, PSET_LCD, PSET_LOCKS, PSET_CHARGING,
+    PSET_CLOCK, PSET_MUSIC, PSET_READOUT, PSET_FONT, PSET_POWER, PSET_ORIENT
+};
+uint8_t prof_set_field(uint8_t field, uint8_t v);   /* PROF_OK, PROF_INVALID, PROF_BAD */
 void    prof_preview(uint8_t slot, const env_rgb_t *base, uint8_t base_lcd);   /* P5e: unsaved, over the live settings */
 uint8_t prof_save(uint8_t slot, bool *consolidated);   /* the live settings, keeping a valid slot's name; it becomes active */
 uint8_t prof_delete(uint8_t slot);

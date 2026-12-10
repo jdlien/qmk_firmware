@@ -102,14 +102,28 @@ void    kb_eeconfig_set_batt_view(uint8_t view);   /* ignores anything else */
 /* The menu's face (10-28, plans/MENU-8X16-PLAN.md B5): Large, Terminus Bold
  * 8x16, or Small, Cozette 6x14, or (10-28) Regular, Terminus regular 8x16.
  * Bit 2 of the readout's byte, set Small; bit 3, set Regular; so a zeroed
- * block reads Large, the default. A byte with any of bits 5-7 set, both bits
- * 2 and 3, or bit 4 (Icon only) beside a readout in bits 0-1, is garbage as a
- * whole and reads Large and percent. The setter keeps the readout. */
+ * block reads Large, the default. A byte with bit 7 set, bits 5 and 6 both
+ * set (the orientation's, below), both bits 2 and 3, or bit 4 (Icon only)
+ * beside a readout in bits 0-1, is garbage as a whole and reads Large and
+ * percent. The setter keeps the readout and the orientation. */
 #define KB_FONT_LARGE   0u
 #define KB_FONT_SMALL   1u
 #define KB_FONT_REGULAR 2u
 uint8_t kb_eeconfig_get_font(void);          /* KB_FONT_* */
 void    kb_eeconfig_set_font(uint8_t font);  /* ignores anything else */
+
+/* The screen's orientation (12-10, plans/SETTINGS-WINDOW-PLAN.md): bits 5-6
+ * of the readout's byte. 0 the build's default (every byte from before, so an
+ * fpb build keeps its panel's), 1 Standard (MADCTL 0x68 with INVON, JD's
+ * panel), 2 Flipped (0xA8, no INVON, fpb's); both bits set is garbage and the
+ * byte reads as before. The readout's and the font's setters keep it; this
+ * one keeps them. A firmware from before reads a byte with either bit set as
+ * garbage (Large, percent). */
+#define KB_ORIENT_DEFAULT  0u
+#define KB_ORIENT_STANDARD 1u
+#define KB_ORIENT_FLIPPED  2u
+uint8_t kb_eeconfig_get_orientation(void);         /* KB_ORIENT_* */
+void    kb_eeconfig_set_orientation(uint8_t o);    /* ignores anything else */
 
 /* A change is waiting for its deferred flash write (a sleep's precondition). */
 bool kb_eeconfig_write_pending(void);

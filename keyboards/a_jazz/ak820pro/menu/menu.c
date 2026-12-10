@@ -34,8 +34,8 @@ enum {
                                                                  * and Customizing until then, dropped */
     N_TOPIC0,                                                   /* 13: Help's one topic, Shortcuts, its number kept (screen
                                                                  * 29); menu_help_*[0] */
-    N_FREE14,                                                   /* 14: Pro tips' until 11-10, free; kept so no later
-                                                                 * node renumbers */
+    N_ORIENT,                                                   /* 14: 12-10, Diagnostics' Orientation, a click flips it
+                                                                 * (plans/SETTINGS-WINDOW-PLAN.md); Pro tips' until 11-10 */
     N_BACK,                                                     /* 15: "‹ Back" */
     N_POW0, N_POW1, N_POW2, N_POW3,                             /* 16-19 */
     N_CLK0, N_CLK1, N_CLK2, N_CLK3,                             /* 20-23 */
@@ -93,10 +93,11 @@ static const uint8_t conn_rows[]  = {N_BACK, N_BT0, N_BT1, N_BT2, N_PAIRNOW};   
  * question was settled (docs/leds.md, "The blink is the consolidation"). */
 #if defined(AK820_DEV_HOOKS) || defined(MENU_HOST_TEST)
 #    define MENU_PROBE 1
-static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_BOOT, N_HEALTH, N_RESET, N_PROBE};
+static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_BOOT, N_HEALTH, N_RESET, N_ORIENT, N_PROBE};
 #else
-static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_BOOT, N_HEALTH, N_RESET};   /* 10-28: About, as System info; no Camera page;
-                                                                                    * 12-07: Bootloader, from the top level */
+static const uint8_t diag_rows[]  = {N_BACK, N_ABOUT, N_BOOT, N_HEALTH, N_RESET, N_ORIENT};   /* 10-28: About, as System info; no Camera
+                                                                                              * page; 12-07: Bootloader, from the top
+                                                                                              * level; 12-10: Orientation */
 #endif
 #define DIAG_ROW_HEALTH 3u   /* menu_return_from_diag()'s row: the debug page's */
 _Static_assert(DIAG_ROW_HEALTH < sizeof diag_rows, "the Health page's row");
@@ -365,6 +366,7 @@ static const char *label_of(uint8_t node) {
         case N_PNEW:   return "+ Save new";   /* P5d: the `+` in the check box's cells, the names' column */
         case N_FONT:   return "Font";         /* 10-28 */
         case N_MUSIC:  return "Music";        /* 12-07 */
+        case N_ORIENT: return "Orientation";  /* 12-10; Large's is "Screen" (row_text()): its 15 columns */
         case N_MORE:   return "More info";    /* P1d */
         default: break;
     }
@@ -1180,6 +1182,7 @@ static row_t row_at(uint8_t r) {
     else if (x.node == N_CLOCK) x.val = model_clock < CLOCK_ROWS ? model_clock : 0u;
     else if (x.node == N_BATT) x.val = (uint8_t)((env_batt_view() - 1u) % BATT_VIEWS);   /* P4: only the menu changes it, so no latch */
     else if (x.node == N_MUSIC) x.val = model_music % MUSIC_ROWS;   /* 12-07: the latch's (Fn+M) */
+    else if (x.node == N_ORIENT) x.val = env_flipped() ? 1u : 0u;   /* 12-10: the panel's now */
     else if (x.node == N_CONN) x.val = link_code();   /* P3: the link, link_names[] */
     else if (x.node == N_PAIRNOW) x.val = (uint8_t)(link_slot() > 2u ? 2u : link_slot());   /* the slot it pairs */
     else if (x.node >= N_BT0 && x.node <= N_BT2) {   /* the current slot: its check, and its link's word */
@@ -1512,6 +1515,10 @@ static void row_text(const row_t *x, char *out) {
     }
     else if (x->node == N_FONT) value = (w ? font_short : font_name)[x->val % 3u];   /* 10-28 */
     else if (x->node == N_MUSIC) value = (w ? music_short : music_full)[x->val % MUSIC_ROWS];   /* 12-07 */
+    else if (x->node == N_ORIENT) {   /* 12-10: "Orientation  Standard" in 20 columns, "Screen Standard" in Large's 15 */
+        if (w) label = "Screen";
+        value = x->val ? "Flipped" : "Standard";
+    }
     else if (x->node == N_MOPT) value = w ? "" : music_sample(x->val, buf);   /* Large: the preview's alone */
     else if (x->node == N_CONN) value = link_names[x->val % 5u];          /* P3 */
     else if (x->node >= N_BT0 && x->node <= N_BT2) value = link_words[x->val % 5u];
@@ -2847,6 +2854,11 @@ static menu_result_t activate(uint32_t now) {
         }
         case N_ABOUT:
             open_about(now);
+            return MENU_NONE;
+        case N_ORIENT:   /* 12-10: flipped at once, saved; the panel's owner (the menu) repaints in the new one */
+            env_orient_set(env_flipped() ? ENV_ORIENT_STANDARD : ENV_ORIENT_FLIPPED);
+            retitle(now);
+            ms_retarget();
             return MENU_NONE;
         case N_PROFILES: {   /* P5b: the cursor on the active slot; not while a host restore is open */
             if (prof_restore_open()) {

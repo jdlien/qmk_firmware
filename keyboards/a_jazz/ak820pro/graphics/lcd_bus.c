@@ -49,12 +49,23 @@ extern void display_anim_end(void);
 // rotation 270 = BGR(0x08)|MV(0x20)|MY(0x80) = 0xA8, no INVON. JD's trades MY
 // for MX: BGR|MV|MX(0x40) = 0x68, with INVON in the init sequence. The
 // dashboard and the animation share this orientation.
+//
+// 12-10 (plans/SETTINGS-WINDOW-PLAN.md): the flag is now only the build's
+// default. The orientation is a setting, Standard (0x68 with INVON) or Flipped
+// (0xA8 without), chosen before lcd_init() and changeable after it
+// (lcd_set_flipped()); the panel's offsets are the same for both.
 #ifdef AK820PRO_LCD_VARIANT_FPB
-#    define MADCTL_DASH 0xA8
+#    define LCD_FLIPPED_DEFAULT true
 #else
-#    define MADCTL_DASH 0x68
+#    define LCD_FLIPPED_DEFAULT false
 #endif
-#define MADCTL_ANIM MADCTL_DASH
+#define MADCTL_STANDARD 0x68
+#define MADCTL_FLIPPED  0xA8
+static bool    lcd_flip = LCD_FLIPPED_DEFAULT;
+static bool    lcd_up;   /* lcd_init() has run: a change is sent at once */
+static uint8_t madctl_dash(void) { return lcd_flip ? MADCTL_FLIPPED : MADCTL_STANDARD; }
+#define MADCTL_DASH madctl_dash()
+#define MADCTL_ANIM MADCTL_DASH   /* the animation's frames share it: its start and stop write the effective one */
 
 // Animation slot. The header at ANIM_BASE is the stock format we reverse-engineered:
 //   byte 0        = frame count
@@ -591,18 +602,40 @@ void lcd_init(void) {
         0xAB, 0, 1, 0x0E,
         0xA8, 0, 1, 0x19,           // frame rate
         0x3A, 0, 1, 0x05,           // pixel format: 16bpp RGB565
-#ifndef AK820PRO_LCD_VARIANT_FPB
-        0x21, 0, 0,                 // display inversion ON (JD-variant panels
-                                    // render white-on-black artwork as black-on-
-                                    // white without it; fpb-variant panels need
-                                    // no inversion). Set before sleep-out so the
-                                    // very first frame is already correct.
-#endif
-        0x11, 120, 0,               // sleep out
-        0x29, 20, 0,                // display on
-        0x36, 0, 1, MADCTL_DASH,    // memory access ctl: see MADCTL_DASH above
     };
     send_seq(seq, sizeof(seq));
+    // Display inversion ON for Standard (JD-variant panels render white-on-
+    // black artwork as black-on-white without it; fpb-variant panels need no
+    // inversion), OFF for Flipped. Set before sleep-out so the very first frame
+    // is already correct.
+    static const uint8_t inv_on[] = {0x21, 0, 0}, inv_off[] = {0x20, 0, 0};
+    if (lcd_flip) send_seq(inv_off, sizeof(inv_off));
+    else send_seq(inv_on, sizeof(inv_on));
+    static const uint8_t wake[] = {
+        0x11, 120, 0,               // sleep out
+        0x29, 20, 0,                // display on
+    };
+    send_seq(wake, sizeof(wake));
+    uint8_t madctl[] = {0x36, 0, 1, MADCTL_DASH};   // memory access ctl: see MADCTL_DASH above
+    send_seq(madctl, sizeof(madctl));
+    lcd_up = true;
+}
+
+bool lcd_flipped_default(void) { return LCD_FLIPPED_DEFAULT; }
+bool lcd_flipped(void) { return lcd_flip; }
+
+/* Before lcd_init(): the init sequence's. After it: the inversion and MADCTL
+ * now, between transfers (bus_quiesce()), and the panel's owner told to
+ * repaint through the loss path (blit_lost: the dashboard's RESIDUAL repair,
+ * the menu's screen, the debug page's; an animation stops), since what is on
+ * the panel was drawn in the other orientation. */
+void lcd_set_flipped(bool flipped) {
+    if (flipped == lcd_flip) return;
+    lcd_flip = flipped;
+    if (!lcd_up) return;
+    const uint8_t seq[] = {(uint8_t)(flipped ? 0x20 : 0x21), 0, 0, 0x36, 0, 1, MADCTL_DASH};
+    send_seq(seq, sizeof(seq));
+    blit_lost = true;
 }
 
 // ---------------------------------------------------------------------------

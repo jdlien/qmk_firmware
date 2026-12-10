@@ -49,6 +49,16 @@ void     env_batt_view_set(uint8_t v);  /* kb_eeconfig_set_batt_view(): draw_bat
 uint8_t  env_font(void);                /* kb_eeconfig_get_font() */
 void     env_font_set(uint8_t f);       /* kb_eeconfig_set_font(): saved, nothing redrawn */
 void     env_text_refont(void);         /* display_text_refont() */
+/* 12-10, the screen's orientation (plans/SETTINGS-WINDOW-PLAN.md), in the
+ * readout's byte beside the face: the stored setting (0 the build's default,
+ * 1 Standard, 2 Flipped), whether the panel is flipped now, and the change,
+ * saved and applied (the panel's owner repaints). */
+#define  ENV_ORIENT_DEFAULT  0u
+#define  ENV_ORIENT_STANDARD 1u
+#define  ENV_ORIENT_FLIPPED  2u
+uint8_t  env_orient(void);
+bool     env_flipped(void);
+void     env_orient_set(uint8_t o);
 
 /* P1b's primitives (menu_edit.c's): each one QMK or board call in
  * menu_glue.c; the host's fakes copy their semantics. QMK's mode and HSV

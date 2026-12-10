@@ -13,6 +13,14 @@
 
 // Bring up the GC9107 panel (reset + init sequence + rotation 270).
 void lcd_init(void);
+/* The screen's orientation (12-10, plans/SETTINGS-WINDOW-PLAN.md): false
+ * Standard (MADCTL 0x68 with INVON, JD's panel), true Flipped (0xA8, no
+ * INVON, fpb's). The default is the build's (AK820PRO_LCD_VARIANT_FPB). Set
+ * before lcd_init() it is the init sequence's; after, it's sent at once and
+ * the panel's owner repaints. */
+bool lcd_flipped_default(void);
+bool lcd_flipped(void);
+void lcd_set_flipped(bool flipped);
 
 // Flash-animation player (interrupt-driven DMA; pauses the dashboard, borrows the bus).
 void anim_toggle(void);

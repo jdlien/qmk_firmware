@@ -101,6 +101,15 @@ _Static_assert(ENV_FONT_LARGE == KB_FONT_LARGE && ENV_FONT_SMALL == KB_FONT_SMAL
 uint8_t env_font(void) { return kb_eeconfig_get_font(); }
 void    env_font_set(uint8_t f) { kb_eeconfig_set_font(f); }
 void    env_text_refont(void) { display_text_refont(); }
+/* 12-10, the screen's orientation: the stored setting, the panel's, and the
+ * change (saved deferred as the others; nothing when it's already so). */
+uint8_t env_orient(void) { return kb_eeconfig_get_orientation(); }
+bool    env_flipped(void) { return lcd_flipped(); }
+void    env_orient_set(uint8_t o) {
+    if (o > KB_ORIENT_FLIPPED || o == kb_eeconfig_get_orientation()) return;
+    kb_eeconfig_set_orientation(o);
+    display_apply_orientation();
+}
 void env_batt_facts(env_batt_t *b) {
     b->pct         = battery_level_pct();
     b->on_battery  = battery_state() == BATTERY_STATE_BATTERY;

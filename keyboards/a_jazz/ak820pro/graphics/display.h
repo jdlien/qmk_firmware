@@ -127,6 +127,8 @@ void display_set_text_icon(uint8_t icon);
 void display_clear_text(void);
 /* The menu's face changed (10-28): the lines queued again in the face now set. */
 void display_text_refont(void);
+/* 12-10: the stored screen orientation (kb_eeconfig's KB_ORIENT_*) to the panel. */
+void display_apply_orientation(void);
 /* Read-only views of the text slot and the playback state (display.c), for
  * tests: no drawing, no state change. */
 uint8_t display_get_text_line(uint8_t line, char *out, uint8_t max, uint8_t *icon, bool *present);

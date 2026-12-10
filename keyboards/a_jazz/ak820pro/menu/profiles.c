@@ -43,6 +43,15 @@ static uint8_t face_of(uint8_t bview) {
     uint8_t f = bview & PROF_BVIEW_FACE;
     return f == PROF_BVIEW_SMALL ? ENV_FONT_SMALL : f == PROF_BVIEW_REG ? ENV_FONT_REGULAR : ENV_FONT_LARGE;
 }
+/* 12-10, the screen's orientation (plans/SETTINGS-WINDOW-PLAN.md): bits 5-6,
+ * ENV_ORIENT_* << 5, as kb_eeconfig's byte; both set is out of range. Every
+ * record carries it (the capture), so a backup's live record keeps it through
+ * a flash; only a live record applies it (a restore, Reset settings): a
+ * profile's load and a flip's last record leave the panel alone, and the `*`
+ * never compares it. A record from before has 0, the build's default. */
+#define PROF_BVIEW_ORIENT  0x60u
+static uint8_t orient_bits(uint8_t o) { return (uint8_t)((o << 5) & PROF_BVIEW_ORIENT); }
+static uint8_t orient_of(uint8_t bview) { return (uint8_t)((bview & PROF_BVIEW_ORIENT) >> 5); }
 
 /* A restore's transaction (3 B): the host's token; the pages received, in
  * order (bits 0-4, a count: P5d's nine pages outgrew P5a's five bits of a
@@ -169,8 +178,9 @@ static bool body_ok(const uint8_t *rec) {
     if (f & PF_BVIEW) {   /* the readout 1-3 or Icon only's bit alone, one face or none, nothing else */
         uint8_t b = rec[PR_BVIEW], v = (uint8_t)(b & PROF_BVIEW_VIEW);
         bool    bad_view = (b & PROF_BVIEW_ICONBIT) ? v != 0u : v < PROF_BVIEW_PERCENT || v > PROF_BVIEW_BOTH;
-        if (bad_view || (b & ~(PROF_BVIEW_VIEW | PROF_BVIEW_FACE | PROF_BVIEW_ICONBIT)) || (b & PROF_BVIEW_FACE) == PROF_BVIEW_FACE)
-            return false;
+        if (bad_view || (b & ~(PROF_BVIEW_VIEW | PROF_BVIEW_FACE | PROF_BVIEW_ICONBIT | PROF_BVIEW_ORIENT)) ||
+            (b & PROF_BVIEW_FACE) == PROF_BVIEW_FACE || (b & PROF_BVIEW_ORIENT) == PROF_BVIEW_ORIENT)
+            return false;   /* 12-10: the orientation's two bits, not both */
     }
     if ((f & PF_POWER) && rec[PR_POWER] >= PROF_POWER_MODES) return false;
     if ((f & PF_NAME) && !name_ok(&rec[PR_NAME])) return false;
@@ -397,7 +407,8 @@ static void capture_body(uint8_t *rec, uint8_t fields) {
     rec[PR_LOCKS]    = env_ind_level(ENV_IND_LOCKS);
     rec[PR_CHARGING] = env_ind_level(ENV_IND_CHARGING);
     rec[PR_CLOCK]    = kb_clock_byte(env_clock_mode(), env_music_mode());   /* 12-07: Music beside the clock */
-    rec[PR_BVIEW]    = (uint8_t)(view_bits(env_batt_view()) | face_bits(env_font()));   /* 10-28: the face beside it */
+    rec[PR_BVIEW]    = (uint8_t)(view_bits(env_batt_view()) | face_bits(env_font()) |   /* 10-28: the face beside it */
+                              orient_bits(env_orient()));                         /* 12-10: the orientation */
     if (fields & PF_POWER) rec[PR_POWER] = env_power_mode();
 }
 void prof_capture(uint8_t *rec, uint8_t fields) {
@@ -411,14 +422,16 @@ void prof_capture(uint8_t *rec, uint8_t fields) {
  * Load (the 10-31 audit, F-041). The ladder's caps never touch these values,
  * so they never make it; any change does, Fn keys and VIA included. */
 bool prof_differs(const uint8_t *rec) {
-    static const uint8_t field_at[5][2] = {
-        {PF_LCD, PR_LCD}, {PF_LOCKS, PR_LOCKS}, {PF_CHARGING, PR_CHARGING}, {PF_CLOCK, PR_CLOCK}, {PF_BVIEW, PR_BVIEW},
+    static const uint8_t field_at[4][2] = {
+        {PF_LCD, PR_LCD}, {PF_LOCKS, PR_LOCKS}, {PF_CHARGING, PR_CHARGING}, {PF_CLOCK, PR_CLOCK},
     };
     uint8_t live[PROF_REC], f = rec[PR_FIELDS] & PF_PROFILE;
     capture_body(live, PF_LIVE);   /* no crc: only the fields are compared */
     if ((f & PF_LIGHTING) && memcmp(&live[PR_RGB_ON], &rec[PR_RGB_ON], PR_SPEED - PR_RGB_ON + 1u)) return true;
-    for (uint8_t i = 0; i < 5u; i++)
+    for (uint8_t i = 0; i < 4u; i++)
         if ((f & field_at[i][0]) && live[field_at[i][1]] != rec[field_at[i][1]]) return true;
+    /* 12-10: the readout and the face, never the orientation, which a load leaves */
+    if ((f & PF_BVIEW) && ((live[PR_BVIEW] ^ rec[PR_BVIEW]) & (uint8_t)~PROF_BVIEW_ORIENT)) return true;
     return false;
 }
 
@@ -448,6 +461,7 @@ uint8_t prof_apply(const uint8_t *rec, bool live) {
     if (f & PF_BVIEW) {
         env_batt_view_set(view_of(rec[PR_BVIEW]));
         menu_font_set(face_of(rec[PR_BVIEW]));   /* 10-28: re-lays out an open menu, redraws the song text */
+        if (live) env_orient_set(orient_of(rec[PR_BVIEW]));   /* 12-10: a restore's or a reset's, never a profile's */
     }
     if (live && (f & PF_POWER)) env_power_set(rec[PR_POWER]);   /* never a profile's (Decided 2) */
     return st;
@@ -586,6 +600,77 @@ uint8_t prof_step(bool next, uint8_t *slot) {
         }
     }
     return PROF_INVALID;
+}
+
+/* 12-10, HC_PROFILES sub 9 (plans/SETTINGS-WINDOW-PLAN.md): one setting
+ * against the live settings as they are now, through the setter the menu uses,
+ * saved deferred as the menu saves it: the host never writes back a whole
+ * record it read earlier, which a flip of the Win/Mac switch between the read
+ * and the write would put on the other side (codex, the plan's review, 1).
+ * PROF_INVALID: a value out of range, or an effect this build lacks, nothing
+ * changed; PROF_BAD: no such field. */
+uint8_t prof_set_field(uint8_t field, uint8_t v) {
+    env_rgb_t c;
+    uint8_t   mode = 0;
+    env_rgb_get(&c);
+    switch (field) {
+        case PSET_LIGHTS:
+            if (v > 1u) return PROF_INVALID;
+            env_rgb_enable(v != 0u, true);
+            return PROF_OK;
+        case PSET_EFFECT:
+            if (!mode_of_id(v, &mode)) return PROF_INVALID;
+            /* fall through */
+        case PSET_HUE:
+        case PSET_SAT:
+        case PSET_VAL:
+            /* QMK's mode and HSV setters return early while the lights are off:
+             * on first, unsaved, and the enable back as it was, saved
+             * (prof_apply()'s order). */
+            if (!c.enable) env_rgb_enable(true, false);
+            if (field == PSET_EFFECT) env_rgb_mode(mode, true);
+            else env_rgb_hsv(field == PSET_HUE ? v : c.h, field == PSET_SAT ? v : c.s, field == PSET_VAL ? v : c.v, true);
+            if (!c.enable) env_rgb_enable(false, true);
+            return PROF_OK;
+        case PSET_SPEED:
+            env_rgb_speed(v, true);
+            return PROF_OK;
+        case PSET_LCD:
+            if (v > MENU_LCD_MAX) return PROF_INVALID;
+            env_lcd_set(v, true);
+            return PROF_OK;
+        case PSET_LOCKS:
+        case PSET_CHARGING:
+            if (v > ENV_IND_MAX) return PROF_INVALID;
+            env_ind_set(field == PSET_LOCKS ? ENV_IND_LOCKS : ENV_IND_CHARGING, v, true);
+            return PROF_OK;
+        case PSET_CLOCK:
+            if (v >= PROF_CLOCK_MODES) return PROF_INVALID;
+            env_clock_set(v);
+            return PROF_OK;
+        case PSET_MUSIC:
+            if (v >= KB_MUSIC_MODES) return PROF_INVALID;
+            env_music_set(v);
+            return PROF_OK;
+        case PSET_READOUT:
+            if (v < PROF_BVIEW_PERCENT || v > PROF_BVIEW_ICON) return PROF_INVALID;
+            env_batt_view_set(v);
+            return PROF_OK;
+        case PSET_FONT:
+            if (v != ENV_FONT_LARGE && v != ENV_FONT_SMALL && v != ENV_FONT_REGULAR) return PROF_INVALID;
+            menu_font_set(v);   /* the one way to change it: re-lays out an open menu */
+            return PROF_OK;
+        case PSET_POWER:
+            if (v >= PROF_POWER_MODES) return PROF_INVALID;
+            env_power_set(v);
+            return PROF_OK;
+        case PSET_ORIENT:
+            if (v > ENV_ORIENT_FLIPPED) return PROF_INVALID;
+            env_orient_set(v);
+            return PROF_OK;
+        default:
+            return PROF_BAD;
+    }
 }
 
 /* --- HC_PROFILES -------------------------------------------------------------- */
@@ -819,7 +904,7 @@ uint8_t prof_reset(void) {
     rec[PR_LOCKS]    = d.locks;
     rec[PR_CHARGING] = d.charging;
     rec[PR_CLOCK]    = d.clock;
-    rec[PR_BVIEW]    = view_bits(d.bview);
+    rec[PR_BVIEW]    = (uint8_t)(view_bits(d.bview) | orient_bits(env_orient()));   /* 12-10: the orientation left as it is */
     rec[PR_POWER]    = d.power;
     cancel_previews();
     st = prof_apply(rec, true);
@@ -859,6 +944,11 @@ uint8_t prof_reset(void) {
  *   6  flush                               -> [4] status: kb_eeconfig's and the RGB config's deferred writes now,
  *                                             and the pending active slot's (P5b): WRITE_FAILED if it failed, or
  *                                             while the latch holds (any profile write failed since the boot)
+ *   9  set one (12-10): [4] the field      -> [6] status: PSET_* (profiles.h), [5] its value, against the live
+ *      and [5] its value                      settings now, saved deferred as the menu saves it. PROF_INVALID
+ *                                             out of range or an effect this build lacks, PROF_BAD no such field,
+ *                                             PROF_BUSY in a recovery or before the switch's check. Announced by
+ *                                             sub 7's [10] bit 3; the builds before answer unhandled
  *   7  the geometry (P5d)                  -> [4] slots, [5] a record's bytes, [6] pages, [7] a page's bytes,
  *                                             [8] the magic, [9] the side the profiles go by (10-27: 1
  *                                             Windows, 2 the Mac, 0 before the switch's first reading; the
@@ -992,7 +1082,19 @@ bool prof_hid(uint8_t *d) {
             d[8] = PROF_MAGIC_V4;
             d[9] = (side & SD_KNOWN) ? (uint8_t)(1u + cur_side()) : 0u;
             d[10] = (uint8_t)(0x80u | ((side & (SD_TICKS | SD_BOOT)) ? 1u : 0u) | (prof_write_failed() ? 2u : 0u) |
-                              ((side & SD_MAC) ? 4u : 0u));
+                              ((side & SD_MAC) ? 4u : 0u) | 8u);   /* 12-10: bit 3, sub 9 is here */
+            return true;
+        case 9:
+            /* 12-10: one setting (plans/SETTINGS-WINDOW-PLAN.md). Previews
+             * cancelled first, so a read after it can't restore one over the
+             * change (codex, the plan's second review, 2). */
+            memset(&d[6], 0, 26);
+            if (env_recovering() || (side & SD_BOOT)) {
+                d[6] = PROF_BUSY;
+                return true;
+            }
+            cancel_previews();
+            d[6] = prof_set_field(d[4], d[5]);
             return true;
 #if defined(AK820_DEV_HOOKS) || defined(MENU_HOST_TEST)
         case 0x40:
