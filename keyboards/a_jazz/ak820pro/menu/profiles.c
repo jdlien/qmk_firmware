@@ -210,7 +210,13 @@ static bool latched(void) {
     return (tx_state & TX_FAILED) != 0u;
 }
 /* One write of exactly those bytes: false when it failed. */
+/* 12-10: the block's generation, for the settings window (sub 7's [12]):
+ * moved by every write to the block and every change of the active pair, so
+ * a host reads the block's nine pages again only when it moved. */
+static uint8_t gen;
+
 static bool wr_at(uint16_t addr, const void *src, uint8_t n, bool *consolidated) {
+    gen++;
     if (latched()) return false;
     uint8_t s = env_prof_write(addr, src, n);
     if (s == ENV_WR_CONSOLIDATED) *consolidated = true;
@@ -267,6 +273,7 @@ uint8_t prof_free_slot(void) {
 /* The active byte as it will be: the pending pair, else the block's. */
 static uint8_t active_byte(void) { return (side & SD_PEND) ? pend : rd8(PROF_OFF_ACTIVE); }
 static void    set_pair(uint8_t pair) {
+    gen++;
     pend = pair;
     side |= SD_PEND;
     env_settings_touch();
@@ -951,6 +958,10 @@ uint8_t prof_reset(void) {
  *   6  flush                               -> [4] status: kb_eeconfig's and the RGB config's deferred writes now,
  *                                             and the pending active slot's (P5b): WRITE_FAILED if it failed, or
  *                                             while the latch holds (any profile write failed since the boot)
+ *  10  load (12-10): [4] the slot         -> [5] status, as the menu's Load: PROF_INVALID an empty slot, PROF_BAD
+ *                                             past the seventh, PROF_BUSY as sub 9's or in a restore. Announced
+ *                                             by sub 7's [10] bit 4, with [12] the block's generation, which
+ *                                             every write to the block and every change of the active pair moves
  *   9  set one (12-10): [4] the field      -> [6] status: PSET_* (profiles.h), [5] its value, against the live
  *      and [5] its value                      settings now, saved deferred as the menu saves it. PROF_INVALID
  *                                             out of range or an effect this build lacks, PROF_BAD no such field,
@@ -1095,8 +1106,31 @@ bool prof_hid(uint8_t *d) {
             d[8] = PROF_MAGIC_V4;
             d[9] = (side & SD_KNOWN) ? (uint8_t)(1u + cur_side()) : 0u;
             d[10] = (uint8_t)(0x80u | ((side & (SD_TICKS | SD_BOOT)) ? 1u : 0u) | (prof_write_failed() ? 2u : 0u) |
-                              ((side & SD_MAC) ? 4u : 0u) | 8u);   /* 12-10: bit 3, sub 9 is here */
+                              ((side & SD_MAC) ? 4u : 0u) | 8u | 16u);   /* 12-10: bit 3, sub 9 is here; bit 4, sub 10 */
             d[11] = env_flipped() ? 2u : 1u;   /* 12-10: the panel's orientation now, ENV_ORIENT_* (a record's 0 is the build's) */
+            d[12] = gen;                       /* 12-10: the block's generation */
+            return true;
+        case 10:
+            /* 12-10 (plans/SETTINGS-WINDOW-PLAN.md, P1): load slot [4] as the
+             * menu's Load and the profile keys do: previews cancelled, then
+             * prof_load() (the side's active slot set, a restore's or the
+             * latch's refusal), named in the status band, the menu's rows
+             * told. Busy as sub 9, a flip settling included. */
+            memset(&d[5], 0, 27);
+            if (env_recovering() || (side & (SD_BOOT | SD_TICKS))) {
+                d[5] = PROF_BUSY;
+                return true;
+            }
+            if (p >= PROF_USER) {
+                d[5] = PROF_BAD;
+                return true;
+            }
+            cancel_previews();
+            d[5] = prof_load(p);
+            if (d[5] == PROF_OK || d[5] == PROF_OK_EFFECT_SKIPPED) {
+                env_prof_switched(p, d[5]);   /* the name, as the keys name theirs */
+                tx_state |= TX_CHANGED;       /* an open menu's Profiles page repaints */
+            }
             return true;
         case 9:
             /* 12-10: one setting (plans/SETTINGS-WINDOW-PLAN.md). Previews
