@@ -17,4 +17,5 @@ typedef struct {
 extern const rgb_effect_t rgb_effects[];
 extern const uint8_t      rgb_effects_n;
 
-const char *rgb_effect_name(uint8_t mode);   /* "Off" for RGB_MATRIX_NONE; NULL for a mode the table doesn't list */
+const char *rgb_effect_name(uint8_t mode);
+void        rgb_effects_task(void);   /* every pass (12-10): Jellybean painted afresh at a saturation change */   /* "Off" for RGB_MATRIX_NONE; NULL for a mode the table doesn't list */

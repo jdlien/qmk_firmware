@@ -102,6 +102,25 @@ uint8_t rgb_matrix_jellybean_sat(void) {
     return random8_min_max((uint8_t)(s / 2u), s);
 }
 
+/* Jellybean paints one key a drop, so a saturation change reached the board
+ * key by key, over minutes at a slow speed (JD: "I'm still not seeing
+ * Jellybean change"). At a change its init runs again (power.c's own
+ * rgb_matrix_reinit_effect()), every key re-rolled under the new ceiling at
+ * once. From the main loop, never the render: the reinit restarts the task's
+ * state. A config change, so the Saturation keys, the menu and the settings
+ * window all take it; the first pass only records. */
+void rgb_effects_task(void) {
+#ifdef ENABLE_RGB_MATRIX_JELLYBEAN_RAINDROPS
+    static uint8_t last_s;
+    static bool    primed;
+    uint8_t        s = rgb_matrix_config.hsv.s;
+    if (primed && s != last_s && rgb_matrix_get_mode() == RGB_MATRIX_JELLYBEAN_RAINDROPS && rgb_matrix_is_enabled())
+        rgb_matrix_reinit_effect();
+    last_s = s;
+    primed = true;
+#endif
+}
+
 bool rgb_matrix_jellybean_drop(void) {
     static uint8_t last;
     uint8_t        n = (uint8_t)rgb_speed_phase(g_rgb_timer, rgb_speed_rate(&RGB_SPEED_JELLYBEAN, rgb_matrix_config.speed));

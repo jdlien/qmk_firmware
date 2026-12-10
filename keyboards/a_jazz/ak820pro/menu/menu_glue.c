@@ -5,6 +5,7 @@
  * board calls. Everything with a decision in it is menu_ops.c's, which the
  * host tests run. plans/CONFIG-MENU-BUILD-PLAN.md. */
 #include "menu_glue.h"
+#include <string.h>   /* 12-10: prof_named()'s `*` */
 #include "menu_backend.h"
 #include "menu_env.h"
 #include "menu_meas.h"
@@ -236,6 +237,15 @@ static bool prof_named(uint8_t slot, uint8_t st) {
     char    name[PROF_NAME + 1];
     (void)prof_slot(slot, rec);
     prof_name(slot, rec, name);
+    /* 12-10: a flip brings a side back as it was left, which can differ from
+     * its profile; then the menu's `*`, after 11 of the name (JD: a flip named
+     * Purple/Blue over other settings looked like a failed load). */
+    if (prof_differs(rec)) {
+        size_t n = strlen(name);
+        if (n > PROF_NAME - 1u) n = PROF_NAME - 1u;
+        name[n]      = '*';
+        name[n + 1u] = '\0';
+    }
     /* The load moved the lighting: the poll's next pass would post its
      * own readout over the name (codex, P5b's review). Its lighting
      * baseline takes the change. */

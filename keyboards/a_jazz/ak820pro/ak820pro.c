@@ -36,6 +36,7 @@
 #include "menu/profiles.h"  /* P5a: a restore's timeout */
 #include "overrun_diag.h"  /* dev: the UART overruns' context */
 #include "rgb/rowisr_diag.h" /* dev: a row hold-off's backstop (op 28) */
+#include "rgb_effects.h"   /* 12-10: rgb_effects_task() */
 
 void early_hardware_init_post(void) {
     // Configure SPI0 pins for the LCD panel. SEL0 is left UNMUXED: our bare-metal bus
@@ -635,6 +636,7 @@ void housekeeping_task_kb(void) {
      * The param repeat is not timed: a per-pass scope costs every pass, and
      * it is near-empty unless a parameter key is held (trimmed after gate 3). */
     WDT_CALL(WDT_SITE_PARAM_REPEAT, param_repeat_task());
+    rgb_effects_task();   /* 12-10: a compare a pass; Jellybean's repaint at a saturation change */
     WDT_CALL(WDT_SITE_RTC_FAST, ACCT(ACCT_RTC_FAST, rtc_fast_task()));          // <= one queued PCF I2C transaction, only when no blit is in flight (R4)
     WDT_CALL(WDT_SITE_SECOND_EDGE, ACCT(ACCT_EDGE, display_second_edge_task()));  // clock digits repaint on the tick, not at the 10 Hz cadence (3.9)
     /* The menu's input, timers and op 27, every pass and before the pump,
