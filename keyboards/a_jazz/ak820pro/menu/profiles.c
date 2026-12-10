@@ -948,7 +948,8 @@ uint8_t prof_reset(void) {
  *      and [5] its value                      settings now, saved deferred as the menu saves it. PROF_INVALID
  *                                             out of range or an effect this build lacks, PROF_BAD no such field,
  *                                             PROF_BUSY in a recovery or before the switch's check. Announced by
- *                                             sub 7's [10] bit 3; the builds before answer unhandled
+ *                                             sub 7's [10] bit 3, which also gives [11], the panel's orientation
+ *                                             now (1 Standard, 2 Flipped); the builds before answer unhandled
  *   7  the geometry (P5d)                  -> [4] slots, [5] a record's bytes, [6] pages, [7] a page's bytes,
  *                                             [8] the magic, [9] the side the profiles go by (10-27: 1
  *                                             Windows, 2 the Mac, 0 before the switch's first reading; the
@@ -1083,6 +1084,7 @@ bool prof_hid(uint8_t *d) {
             d[9] = (side & SD_KNOWN) ? (uint8_t)(1u + cur_side()) : 0u;
             d[10] = (uint8_t)(0x80u | ((side & (SD_TICKS | SD_BOOT)) ? 1u : 0u) | (prof_write_failed() ? 2u : 0u) |
                               ((side & SD_MAC) ? 4u : 0u) | 8u);   /* 12-10: bit 3, sub 9 is here */
+            d[11] = env_flipped() ? 2u : 1u;   /* 12-10: the panel's orientation now, ENV_ORIENT_* (a record's 0 is the build's) */
             return true;
         case 9:
             /* 12-10: one setting (plans/SETTINGS-WINDOW-PLAN.md). Previews
