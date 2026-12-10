@@ -105,6 +105,20 @@ void    env_text_refont(void) { display_text_refont(); }
  * change (saved deferred as the others; nothing when it's already so). */
 uint8_t env_orient(void) { return kb_eeconfig_get_orientation(); }
 bool    env_flipped(void) { return lcd_flipped(); }
+void env_set_shown(uint8_t field, uint8_t v) {
+#ifdef PARAM_OVERLAY
+    switch (field) {
+        case PSET_CLOCK: display_set_param_status(display_clock_label(v)); break;
+        case PSET_MUSIC: display_set_param_status(display_music_label(v)); break;
+        case PSET_LCD: param_show_lcd_brightness(); break;
+        case PSET_POWER: display_set_param_status(power_mode_name(v)); break;
+        default: break;
+    }
+#else
+    (void)field;
+    (void)v;
+#endif
+}
 void    env_orient_set(uint8_t o) {
     if (o > KB_ORIENT_FLIPPED || o == kb_eeconfig_get_orientation()) return;
     kb_eeconfig_set_orientation(o);

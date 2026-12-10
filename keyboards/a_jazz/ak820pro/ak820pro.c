@@ -436,10 +436,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 display_set_clock_mode(m);
                 kb_eeconfig_set_clock_mode(m);
 #ifdef PARAM_OVERLAY
-                static const char *const clock_mode_names[DISPLAY_CLOCK_MODE_COUNT] = {   /* 12 characters at most */
-                    "Clock 24h:ss", "Clock 12h:ss", "Clock off", "Clock date", "Clock 24h", "Clock 12h",
-                };
-                display_set_param_status(clock_mode_names[m]);
+                display_set_param_status(display_clock_label(m));
 #endif
             }
             return false;
@@ -453,10 +450,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 display_set_music_mode(m);
                 kb_eeconfig_set_music_mode(m);
 #ifdef PARAM_OVERLAY
-                static const char *const music_mode_names[PLAYBACK_MUSIC_MODES] = {   /* 12 characters at most */
-                    "Music time", "Music left", "Music+clock", "Music off",
-                };
-                display_set_param_status(music_mode_names[m]);
+                display_set_param_status(display_music_label(m));
 #endif
             }
             return false;

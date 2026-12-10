@@ -509,6 +509,8 @@ void power_cycle_mode(void) {
 /* A mode without the key or the overlay: the configuration menu's Power
  * (P1a; plans/CONFIG-MENU-BUILD-PLAN.md, "The settings": promoted from the
  * bench's dev hooks, declaration and body only) and HC_DEVHOOK op 14. */
+const char *power_mode_name(uint8_t m) { return m < POWER_MODE_COUNT ? mode_names[m] : "Power"; }
+
 void power_set_mode(power_mode_t m) {
     if (m >= POWER_MODE_COUNT) return;
     mode     = m;

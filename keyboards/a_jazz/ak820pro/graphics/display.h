@@ -70,6 +70,8 @@ uint8_t display_get_clock_mode(void);
 /* Fn+C's next mode, in the menu's order: 24h:ss, 24h, 12h:ss, 12h, Date,
  * Off, and around (JD, 10-25). */
 uint8_t display_clock_mode_next(uint8_t mode);
+const char *display_clock_label(uint8_t mode);    /* Fn+C's status name, "Clock 24h:ss" */
+const char *display_music_label(uint8_t music);   /* Fn+M's, "Music time" */
 
 /* The Music setting (PLAYBACK_MUSIC_*, graphics/playback.h;
  * plans/MUSIC-DISPLAY-PLAN.md): how the dashboard shows a song. Raw, as the

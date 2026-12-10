@@ -677,6 +677,19 @@ uint8_t display_get_clock_mode(void) {
     return clock_mode;
 }
 
+/* The status band's names for Fn+C and Fn+M (12 characters at most), and
+ * (12-10) for the settings window's changes. */
+const char *display_clock_label(uint8_t mode) {
+    static const char *const names[DISPLAY_CLOCK_MODE_COUNT] = {
+        "Clock 24h:ss", "Clock 12h:ss", "Clock off", "Clock date", "Clock 24h", "Clock 12h",
+    };
+    return mode < DISPLAY_CLOCK_MODE_COUNT ? names[mode] : "Clock";
+}
+const char *display_music_label(uint8_t music) {
+    static const char *const names[PLAYBACK_MUSIC_MODES] = {"Music time", "Music left", "Music+clock", "Music off"};
+    return music < PLAYBACK_MUSIC_MODES ? names[music] : "Music";
+}
+
 uint8_t display_clock_mode_next(uint8_t mode) {
     static const uint8_t order[DISPLAY_CLOCK_MODE_COUNT] = {
         DISPLAY_CLOCK_24H, DISPLAY_CLOCK_24H_HM, DISPLAY_CLOCK_12H, DISPLAY_CLOCK_12H_HM, DISPLAY_CLOCK_DATE, DISPLAY_CLOCK_OFF,

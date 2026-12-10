@@ -85,6 +85,7 @@ bool power_rgb_dark(void);
 /* A mode without the key or the overlay: the menu's Power, and the bench's
  * HC_DEVHOOK op 14. */
 void    power_set_mode(power_mode_t m);
+const char *power_mode_name(uint8_t m);   /* Fn+B's status name, "Balanced" */
 
 #ifdef AK820_DEV_HOOKS
 /* The bench's (HC_DEVHOOK op 14): a stage held whatever the idle time or the

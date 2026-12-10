@@ -59,6 +59,10 @@ void     env_text_refont(void);         /* display_text_refont() */
 uint8_t  env_orient(void);
 bool     env_flipped(void);
 void     env_orient_set(uint8_t o);
+/* 12-10, a change of HC_PROFILES sub 9's (PSET_*) taken: named in the status
+ * band as its Fn key names it (the clock, Music, the screen's level, the power
+ * mode); the lighting's name themselves (the status poll). */
+void     env_set_shown(uint8_t field, uint8_t v);
 
 /* P1b's primitives (menu_edit.c's): each one QMK or board call in
  * menu_glue.c; the host's fakes copy their semantics. QMK's mode and HSV

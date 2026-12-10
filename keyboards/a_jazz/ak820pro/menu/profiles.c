@@ -609,7 +609,13 @@ uint8_t prof_step(bool next, uint8_t *slot) {
  * and the write would put on the other side (codex, the plan's review, 1).
  * PROF_INVALID: a value out of range, or an effect this build lacks, nothing
  * changed; PROF_BAD: no such field. */
+static uint8_t set_field(uint8_t field, uint8_t v);
 uint8_t prof_set_field(uint8_t field, uint8_t v) {
+    uint8_t st = set_field(field, v);
+    if (st == PROF_OK) env_set_shown(field, v);   /* the status band names it, as its Fn key would */
+    return st;
+}
+static uint8_t set_field(uint8_t field, uint8_t v) {
     env_rgb_t c;
     uint8_t   mode = 0;
     env_rgb_get(&c);
