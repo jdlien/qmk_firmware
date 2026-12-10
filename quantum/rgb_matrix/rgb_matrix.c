@@ -319,6 +319,10 @@ __attribute__((weak)) bool rgb_matrix_jellybean_drop(void) {
     return scale16by8(g_rgb_timer, qadd8(rgb_matrix_config.speed, 16)) % 5 == 0;
 }
 
+__attribute__((weak)) uint8_t rgb_matrix_jellybean_sat(void) {
+    return random8_min_max(127, 255);
+}
+
 static void rgb_task_sync(void) {
     if (rgb_matrix_eeprom_flush_allowed()) {
         eeconfig_flush_rgb_matrix_task(RGB_MATRIX_EEPROM_WRITE_DELAY);

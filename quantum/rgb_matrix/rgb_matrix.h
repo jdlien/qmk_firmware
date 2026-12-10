@@ -201,6 +201,8 @@ void rgb_matrix_reinit_effect(void);
  * (called once a frame). The defaults are upstream's expressions. */
 uint8_t rgb_matrix_runner_i_time(void);
 bool    rgb_matrix_jellybean_drop(void);
+/* And a drop's saturation (called for each one); upstream's, random from 127. */
+uint8_t rgb_matrix_jellybean_sat(void);
 uint8_t     rgb_matrix_get_mode(void);
 void        rgb_matrix_step(void);
 void        rgb_matrix_step_noeeprom(void);

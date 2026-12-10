@@ -94,6 +94,14 @@ uint8_t rgb_matrix_runner_i_time(void) {
 
 /* A drop each time the count moves: one a frame at most, and 30 a second
  * against ~60 frames, so its low byte is enough. */
+/* 12-10: a drop's saturation with the Saturation setting as its ceiling,
+ * between half of it and it, so 100% is upstream's 127-255 and 0% white
+ * drops (JD: the setting did nothing to Jellybean). */
+uint8_t rgb_matrix_jellybean_sat(void) {
+    uint8_t s = rgb_matrix_config.hsv.s;
+    return random8_min_max((uint8_t)(s / 2u), s);
+}
+
 bool rgb_matrix_jellybean_drop(void) {
     static uint8_t last;
     uint8_t        n = (uint8_t)rgb_speed_phase(g_rgb_timer, rgb_speed_rate(&RGB_SPEED_JELLYBEAN, rgb_matrix_config.speed));
