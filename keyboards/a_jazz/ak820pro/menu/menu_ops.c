@@ -106,6 +106,15 @@ void menu_font_shown(void) {
     if (menu_kind == MK_MENU && OWNER_MENU_OPEN()) menu_refont();
 }
 
+/* 12-10: the screen's orientation changed (plans/SETTINGS-WINDOW-PLAN.md):
+ * what the panel holds was drawn the other way up, so an open menu lays out
+ * again, cleared, as a face change does: the loss path alone repaints only
+ * the layout's slots, and a page's blank cells would keep the old pixels
+ * (codex, the code's review, 6). */
+void menu_orient_shown(void) {
+    if (menu_kind == MK_MENU && OWNER_MENU_OPEN()) menu_refont();
+}
+
 void menu_note_loss(void) {
     if (losses_seen < 0xFFu) losses_seen++;
 }

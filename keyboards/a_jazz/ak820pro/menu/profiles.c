@@ -934,7 +934,8 @@ uint8_t prof_reset(void) {
  *                                             this, and names its side here, so the owner byte is right from
  *                                             the magic on; on the switch's other side the flip to it follows
  *                                             (the 10-31 audit's review). The builds before ignore [7]
- *   4  the live record                     -> [4..30] it (fields PF_LIVE), [31] status. 10-28: PR_BVIEW's bit 2
+ *   4  the live record ([4] 1, 12-10: a    -> [4..30] it (fields PF_LIVE), [31] status. 10-28: PR_BVIEW's bit 2
+ *      look, no preview cancelled)
  *                                             the face, set Small, the crc taken over it
  *   5  apply one:     [4..30] a record     -> [31] status (PROF_OK_EFFECT_SKIPPED: an effect this build lacks).
  *                                             10-28: the crc checked as it came; a record of exactly PF_LIVE
@@ -947,7 +948,8 @@ uint8_t prof_reset(void) {
  *   9  set one (12-10): [4] the field      -> [6] status: PSET_* (profiles.h), [5] its value, against the live
  *      and [5] its value                      settings now, saved deferred as the menu saves it. PROF_INVALID
  *                                             out of range or an effect this build lacks, PROF_BAD no such field,
- *                                             PROF_BUSY in a recovery or before the switch's check. Announced by
+ *                                             PROF_BUSY in a recovery, before the switch's check, or while a
+ *                                             flip settles. Announced by
  *                                             sub 7's [10] bit 3, which also gives [11], the panel's orientation
  *                                             now (1 Standard, 2 Flipped); the builds before answer unhandled
  *   7  the geometry (P5d)                  -> [4] slots, [5] a record's bytes, [6] pages, [7] a page's bytes,
@@ -960,7 +962,7 @@ uint8_t prof_reset(void) {
  *                                             it; the builds before, 0). P5a's and P5b's builds answer it
  *                                             unhandled: the host takes them for four slots, five pages,
  *                                             magic 0xA1
- * 4, 5 and 6 cancel an open preview first. Dev builds: 0x40 save the live
+ * 4 (but a look), 5, 6 and 9 cancel an open preview first. Dev builds: 0x40 save the live
  * settings to slot [4] -> [5] status, [6] 1 when the wear-leveling layer
  * consolidated; 0x41 delete slot [4] -> [5] status; 0x42 the switch read as
  * [4] (0 Windows, 1 the Mac), as a flip would read it -> [5] status (10-27:
@@ -1038,7 +1040,11 @@ bool prof_hid(uint8_t *d) {
             tx_state |= TX_CHANGED;
             return true;
         case 4:
-            cancel_previews();
+            /* 12-10: [4] 1, a look (the settings window's): no preview
+             * cancelled, so an edit open on the knob isn't (codex, the code's
+             * review, 2); what shows is what it reads. A backup's read, [4]
+             * 0, takes the saved settings. The builds before ignore [4]. */
+            if (d[4] != 1u) cancel_previews();
             memset(&d[4], 0, 28);
             prof_capture(&d[4], PF_LIVE);   /* the face in it, as every record's (10-28) */
             d[31] = PROF_OK;
@@ -1090,8 +1096,12 @@ bool prof_hid(uint8_t *d) {
             /* 12-10: one setting (plans/SETTINGS-WINDOW-PLAN.md). Previews
              * cancelled first, so a read after it can't restore one over the
              * change (codex, the plan's second review, 2). */
+            /* Busy while a flip of the Win/Mac switch settles too: the side
+             * left's settings are still live, and a change now would be
+             * saved in its record as the other side's load (codex, the
+             * code's review, 1). */
             memset(&d[6], 0, 26);
-            if (env_recovering() || (side & SD_BOOT)) {
+            if (env_recovering() || (side & (SD_BOOT | SD_TICKS))) {
                 d[6] = PROF_BUSY;
                 return true;
             }

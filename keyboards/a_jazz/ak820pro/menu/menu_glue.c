@@ -108,7 +108,8 @@ bool    env_flipped(void) { return lcd_flipped(); }
 void    env_orient_set(uint8_t o) {
     if (o > KB_ORIENT_FLIPPED || o == kb_eeconfig_get_orientation()) return;
     kb_eeconfig_set_orientation(o);
-    display_apply_orientation();
+    display_apply_orientation();   /* the loss path: the dashboard's repair, the debug page's */
+    menu_orient_shown();           /* an open menu: laid out again, cleared */
 }
 void env_batt_facts(env_batt_t *b) {
     b->pct         = battery_level_pct();
