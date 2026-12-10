@@ -958,8 +958,9 @@ uint8_t prof_reset(void) {
  *   6  flush                               -> [4] status: kb_eeconfig's and the RGB config's deferred writes now,
  *                                             and the pending active slot's (P5b): WRITE_FAILED if it failed, or
  *                                             while the latch holds (any profile write failed since the boot)
- *  10  load (12-10): [4] the slot         -> [5] status, as the menu's Load: PROF_INVALID an empty slot, PROF_BAD
- *                                             past the seventh, PROF_BUSY as sub 9's or in a restore. Announced
+ *  10  load (12-10): [4] the slot, [5]    -> [5] status, as the menu's Load: PROF_INVALID an empty slot, PROF_BAD
+ *      the side seen (0 any)                  past the seventh or the switch on another side, PROF_BUSY as sub
+ *                                             9's or in a restore. Announced
  *                                             by sub 7's [10] bit 4, with [12] the block's generation, which
  *                                             every write to the block and every change of the active pair moves
  *   9  set one (12-10): [4] the field      -> [6] status: PSET_* (profiles.h), [5] its value, against the live
@@ -1116,15 +1117,21 @@ bool prof_hid(uint8_t *d) {
              * prof_load() (the side's active slot set, a restore's or the
              * latch's refusal), named in the status band, the menu's rows
              * told. Busy as sub 9, a flip settling included. */
-            memset(&d[5], 0, 27);
             if (env_recovering() || (side & (SD_BOOT | SD_TICKS))) {
+                memset(&d[5], 0, 27);
                 d[5] = PROF_BUSY;
                 return true;
             }
-            if (p >= PROF_USER) {
+            /* [5], the side the host saw (1 Windows, 2 the Mac; 0 any): a
+             * switch moved since is refused, PROF_BAD, so a click on the
+             * Mac's profile never loads it onto Windows (codex, P1's review,
+             * 1). Checked here, after the settle's busy, at the load itself. */
+            if (p >= PROF_USER || (d[5] != 0u && d[5] != (uint8_t)(1u + cur_side()))) {
+                memset(&d[5], 0, 27);
                 d[5] = PROF_BAD;
                 return true;
             }
+            memset(&d[5], 0, 27);
             cancel_previews();
             d[5] = prof_load(p);
             if (d[5] == PROF_OK || d[5] == PROF_OK_EFFECT_SKIPPED) {
