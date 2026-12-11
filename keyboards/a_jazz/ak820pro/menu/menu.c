@@ -3224,7 +3224,8 @@ void menu_tick(uint32_t now, uint32_t idle_ms) {
     /* P5b: the host wrote the block (a restore, the dev hooks): the names
      * repaint, which the rows' signatures don't carry. Here, outside the
      * scheduler's scans, as the Clock's jump below. */
-    if (prof_take_changed()) {
+    bool host_changed = prof_take_changed();
+    if (host_changed) {
         ms_invalidate_all();
         pfs_flags |= PFS_STALE;
         for (uint8_t i = 0; i < depth; i++) prof_list_fit(&stack[i]);   /* P5d: a host's delete shrinks the list */
@@ -3246,6 +3247,17 @@ void menu_tick(uint32_t now, uint32_t idle_ms) {
     uint8_t n = cur()->node, row = N_NONE;
     if ((is_bt_screen(n) && !on_bt()) || (n == N_CONNINFO && on_bt())) row = N_CONN;
     else if (is_prof_screen(n) && prof_restore_open()) row = N_PROFILES;
+    /* 12-10: a slot's page or its confirm whose profile a host has deleted
+     * (the settings window): back to Profiles, as the back button goes, or
+     * Save there would bring it back (codex, P2's review, 3). Rename stays:
+     * its write to an emptied slot is refused. */
+    else if (host_changed && (n == N_PSLOT || n == N_PSAVE || n == N_PDELETE)) {
+        uint8_t rec[PROF_REC];
+        if (!prof_slot(pslot, rec)) {
+            while (depth > 2 && cur()->node != N_PROFILES) (void)pop(now);
+            moved = false;
+        }
+    }
     if (row != N_NONE) {
         pv_show(PV_LIVE);   /* P5e: a restore's pop, out of Profiles */
         depth           = 1;

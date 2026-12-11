@@ -960,8 +960,9 @@ uint8_t prof_reset(void) {
  *                                             while the latch holds (any profile write failed since the boot)
  *  11  a profile's write (12-10): [4] op  -> [31] status, [30] the slot: PWR_SAVE (slot [5], 0xFF the first free:
  *      (PWR_*), [5] slot, [6] side seen,      PROF_INVALID when none), PWR_RENAME ([7..18] the name, NUL-padded,
- *      [7..18] a name                         "" for "Profile n"), PWR_DELETE, PWR_RESET (Reset settings). Busy and
- *                                             the side as sub 10's. Announced by sub 7's [10] bit 5
+ *      [7..18] a name, [19] 1 and [20]        "" for "Profile n"), PWR_DELETE, PWR_RESET (Reset settings). Busy and
+ *      a crc: the slot's must match           the side as sub 10's; PROF_TOKEN the slot no longer the profile whose
+ *                                             crc [20] the host showed. Announced by sub 7's [10] bit 5
  *  10  load (12-10): [4] the slot, [5]    -> [5] status, as the menu's Load: PROF_INVALID an empty slot, PROF_BAD
  *      the side seen (0 any)                  past the seventh or the switch on another side, PROF_BUSY as sub
  *                                             9's or in a restore. Announced
@@ -1152,7 +1153,7 @@ bool prof_hid(uint8_t *d) {
              * side the host saw, as sub 10's. Previews cancelled first, so a
              * save takes the live settings, never a preview's. -> [31]
              * status, [30] the slot. Named in the status band. */
-            uint8_t op = d[4], slot = d[5], seen = d[6];
+            uint8_t op = d[4], slot = d[5], seen = d[6], check = d[19], crc = d[20];
             char    name[PROF_NAME + 1];
             memcpy(name, &d[7], PROF_NAME);
             name[PROF_NAME] = '\0';
@@ -1164,6 +1165,16 @@ bool prof_hid(uint8_t *d) {
             if (seen != 0u && seen != (uint8_t)(1u + cur_side())) {
                 d[31] = PROF_BAD;   /* the switch on another side than the host saw */
                 return true;
+            }
+            /* [19] 1: the slot must still hold the profile the host showed,
+             * its crc [20], or a delete, rename or save over a slot reused
+             * since would hit another profile (codex, P2's review, 1). */
+            if (check == 1u && op != PWR_RESET && !(op == PWR_SAVE && slot == 0xFFu)) {
+                uint8_t rec[PROF_REC];
+                if (!prof_slot(slot, rec) || rec[PR_CRC] != crc) {
+                    d[31] = PROF_TOKEN;
+                    return true;
+                }
             }
             cancel_previews();
             if (op == PWR_SAVE && slot == 0xFFu) {
