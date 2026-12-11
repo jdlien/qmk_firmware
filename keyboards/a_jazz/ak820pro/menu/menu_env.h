@@ -63,6 +63,9 @@ void     env_orient_set(uint8_t o);
  * band as its Fn key names it (the clock, Music, the screen's level, the power
  * mode); the lighting's name themselves (the status poll). */
 void     env_set_shown(uint8_t field, uint8_t v);
+/* 12-10, a profile's write of sub 11's (PWR_*) done: named in the status band
+ * (a save's or a rename's profile, "Deleted", "Defaults"). */
+void     env_prof_done(uint8_t op, uint8_t slot, uint8_t st);
 
 /* P1b's primitives (menu_edit.c's): each one QMK or board call in
  * menu_glue.c; the host's fakes copy their semantics. QMK's mode and HSV

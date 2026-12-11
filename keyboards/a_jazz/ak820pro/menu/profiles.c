@@ -958,6 +958,10 @@ uint8_t prof_reset(void) {
  *   6  flush                               -> [4] status: kb_eeconfig's and the RGB config's deferred writes now,
  *                                             and the pending active slot's (P5b): WRITE_FAILED if it failed, or
  *                                             while the latch holds (any profile write failed since the boot)
+ *  11  a profile's write (12-10): [4] op  -> [31] status, [30] the slot: PWR_SAVE (slot [5], 0xFF the first free:
+ *      (PWR_*), [5] slot, [6] side seen,      PROF_INVALID when none), PWR_RENAME ([7..18] the name, NUL-padded,
+ *      [7..18] a name                         "" for "Profile n"), PWR_DELETE, PWR_RESET (Reset settings). Busy and
+ *                                             the side as sub 10's. Announced by sub 7's [10] bit 5
  *  10  load (12-10): [4] the slot, [5]    -> [5] status, as the menu's Load: PROF_INVALID an empty slot, PROF_BAD
  *      the side seen (0 any)                  past the seventh or the switch on another side, PROF_BUSY as sub
  *                                             9's or in a restore. Announced
@@ -1107,7 +1111,7 @@ bool prof_hid(uint8_t *d) {
             d[8] = PROF_MAGIC_V4;
             d[9] = (side & SD_KNOWN) ? (uint8_t)(1u + cur_side()) : 0u;
             d[10] = (uint8_t)(0x80u | ((side & (SD_TICKS | SD_BOOT)) ? 1u : 0u) | (prof_write_failed() ? 2u : 0u) |
-                              ((side & SD_MAC) ? 4u : 0u) | 8u | 16u);   /* 12-10: bit 3, sub 9 is here; bit 4, sub 10 */
+                              ((side & SD_MAC) ? 4u : 0u) | 8u | 16u | 32u);   /* 12-10: bits 3-5, subs 9, 10 and 11 */
             d[11] = env_flipped() ? 2u : 1u;   /* 12-10: the panel's orientation now, ENV_ORIENT_* (a record's 0 is the build's) */
             d[12] = gen;                       /* 12-10: the block's generation */
             return true;
@@ -1139,6 +1143,50 @@ bool prof_hid(uint8_t *d) {
                 tx_state |= TX_CHANGED;       /* an open menu's Profiles page repaints */
             }
             return true;
+        case 11: {
+            /* 12-10 (plans/SETTINGS-WINDOW-PLAN.md, P2): a profile's write as
+             * the menu makes it: [4] PWR_SAVE (the live settings into slot
+             * [5], 0xFF the first free one), PWR_RENAME (slot [5], the name
+             * in [7..18], NUL-padded; "" for "Profile n"), PWR_DELETE (slot
+             * [5]), PWR_RESET (Reset settings: the profiles kept). [6], the
+             * side the host saw, as sub 10's. Previews cancelled first, so a
+             * save takes the live settings, never a preview's. -> [31]
+             * status, [30] the slot. Named in the status band. */
+            uint8_t op = d[4], slot = d[5], seen = d[6];
+            char    name[PROF_NAME + 1];
+            memcpy(name, &d[7], PROF_NAME);
+            name[PROF_NAME] = '\0';
+            memset(&d[7], 0, 25);
+            if (env_recovering() || (side & (SD_BOOT | SD_TICKS))) {
+                d[31] = PROF_BUSY;
+                return true;
+            }
+            if (seen != 0u && seen != (uint8_t)(1u + cur_side())) {
+                d[31] = PROF_BAD;   /* the switch on another side than the host saw */
+                return true;
+            }
+            cancel_previews();
+            if (op == PWR_SAVE && slot == 0xFFu) {
+                slot = prof_free_slot();
+                if (slot == 0xFFu) {
+                    d[31] = PROF_INVALID;   /* seven saved: none free */
+                    return true;
+                }
+            }
+            switch (op) {
+                case PWR_SAVE: d[31] = prof_save(slot, NULL); break;
+                case PWR_RENAME: d[31] = prof_rename(slot, name); break;
+                case PWR_DELETE: d[31] = prof_delete(slot); break;
+                case PWR_RESET: d[31] = prof_reset(); break;
+                default: d[31] = PROF_BAD; break;
+            }
+            d[30] = slot;
+            if (d[31] == PROF_OK || d[31] == PROF_OK_EFFECT_SKIPPED) {
+                env_prof_done(op, slot, d[31]);   /* the band names it */
+                tx_state |= TX_CHANGED;           /* an open menu's Profiles page repaints */
+            }
+            return true;
+        }
         case 9:
             /* 12-10: one setting (plans/SETTINGS-WINDOW-PLAN.md). Previews
              * cancelled first, so a read after it can't restore one over the

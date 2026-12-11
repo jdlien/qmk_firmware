@@ -266,6 +266,15 @@ void menu_prof_key(bool next) {
 #endif
 }
 void env_prof_switched(uint8_t slot, uint8_t st) { (void)prof_named(slot, st); }
+void env_prof_done(uint8_t op, uint8_t slot, uint8_t st) {
+    if (op == PWR_SAVE || op == PWR_RENAME) {
+        (void)prof_named(slot, st);
+        return;
+    }
+#ifdef PARAM_OVERLAY
+    display_set_param_status(op == PWR_DELETE ? "Deleted" : "Defaults");   /* 12 characters at most */
+#endif
+}
 /* 10-27, Reset settings: what a flash leaves, from the same definitions (JD's
  * defaults: the lighting keyboard.json's rgb_matrix.default, a warm white;
  * the screen and the lights config.h's; the clock and the power mode their

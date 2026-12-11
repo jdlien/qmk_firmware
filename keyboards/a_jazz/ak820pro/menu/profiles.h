@@ -97,6 +97,8 @@ enum {
     PSET_CLOCK, PSET_MUSIC, PSET_READOUT, PSET_FONT, PSET_POWER, PSET_ORIENT
 };
 uint8_t prof_set_field(uint8_t field, uint8_t v);   /* PROF_OK, PROF_INVALID, PROF_BAD */
+/* 12-10, HC_PROFILES sub 11's operations (the settings window's P2): append only. */
+enum { PWR_SAVE = 1, PWR_RENAME, PWR_DELETE, PWR_RESET };
 void    prof_preview(uint8_t slot, const env_rgb_t *base, uint8_t base_lcd);   /* P5e: unsaved, over the live settings */
 uint8_t prof_save(uint8_t slot, bool *consolidated);   /* the live settings, keeping a valid slot's name; it becomes active */
 uint8_t prof_delete(uint8_t slot);
